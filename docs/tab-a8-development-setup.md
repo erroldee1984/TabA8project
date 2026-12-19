@@ -49,6 +49,8 @@ Option A fits daily T3 work best and preserves Samsung's boot chain. Its disadva
 
 ### 1. Prepare the tablet
 
+Run `scripts/issue-1-prepare-tablet.sh` from this repository on the home PC. It walks through these steps, can read the patch date and lock state over wireless debugging without changing anything, and writes redacted results to `docs/test-notes/issue-1.md`. Run the tests with `bash tests/run.sh`.
+
 1. Skip restoring the old app collection. Set a strong screen lock, a short auto-lock interval and private notification previews. Leave OEM unlocking off. Turn off USB and wireless debugging when unused.
 2. Check **Settings → Software update → Download and install**. Search Settings for **Google Play system update** and apply any available update. Restart and update Play Store apps, Chrome and Android System WebView. Record the Android security patch date separately.
 3. Install [T3 Code from the official download page](https://t3.codes/download) using its Android link. Use [the browser client](https://app.t3.codes) if the Play listing is incompatible. Keep one browser and one T3 client active during the first test.

@@ -52,7 +52,7 @@ Option A fits daily T3 work best and preserves Samsung's boot chain. Its disadva
 Run `scripts/issue-1-prepare-tablet.sh` from this repository on the home PC. It walks through these steps, can read the patch date and lock state over wireless debugging without changing anything, and writes redacted results to `docs/test-notes/issue-1.md`. Run the tests with `bash tests/run.sh`.
 
 1. Skip restoring the old app collection. Set a strong screen lock, a short auto-lock interval and private notification previews. Leave OEM unlocking off. Turn off USB and wireless debugging when unused.
-2. Check **Settings → Software update → Download and install**. Search Settings for **Google Play system update** and apply any available update. Restart and update Play Store apps, Chrome and Android System WebView. Record the Android security patch date separately.
+2. Check **Settings → Software update → Download and install**. Search Settings for **Google Play system update** and apply any available update. Restart and update Play Store apps, Chrome and Android System WebView. On Android 10 and later the standalone WebView is the only provider, so update it in Play Store even if Chrome is current. Record the Android security patch date separately.
 3. Install [T3 Code from the official download page](https://t3.codes/download) using its Android link. Use [the browser client](https://app.t3.codes) if the Play listing is incompatible. Keep one browser and one T3 client active during the first test.
 4. For touch, use full-screen T3 and switch to the preview with Recents. With a keyboard, work in landscape and try split screen with the editor beside Chrome. A Bluetooth keyboard with Esc, Ctrl, Alt, Tab and arrows leaves the USB-C port available for charging. Test typing, selection, copy and paste, wake and reconnection before buying a case keyboard.
 
@@ -98,6 +98,7 @@ To undo a change to a previously enabled app, run `adb shell pm enable --user 0 
 **Scripted path.** The scripts in `tablet/` automate the steps below and the issue #3 checks. In Termux from F-Droid:
 
 ```sh
+pkg upgrade -y -o Dpkg::Options::=--force-confnew
 pkg install -y git
 git clone https://github.com/erroldee1984/TabA8project.git ~/TabA8project
 bash ~/TabA8project/tablet/termux-setup.sh install
@@ -110,7 +111,7 @@ Inside the guest (opened by `webdev`):
 taba8-check first-run
 ```
 
-`termux-setup.sh install` checks the architecture, the Termux source and free space first, and it's safe to run again. If a step fails, it names that step and you can still test offline editing with `taba8-check first-run --fallback` in native Termux (needs `git`, `nano` and `curl`). After restarting the tablet, run `webdev` and then `taba8-check verify`. `bash ~/TabA8project/tablet/termux-setup.sh backup` archives the guest and bundles the workspace into `Documents/taba8-backups` once `termux-setup-storage` has been allowed. Check results build up in `~/taba8-issue-3-results.md` (inside the guest, or in the Termux home for `--fallback` and failed setup steps). They contain only versions, PASS/FAIL lines and a commit hash from the throwaway repo, so you can copy them into `docs/test-notes/issue-3.md`. Run the tests on the PC with `bash tests/run.sh`.
+Upgrade first: a fresh Termux ships older libraries, and installing git before upgrading can fail with `library "libcrypto.so.4" not found`. `termux-setup.sh install` checks the architecture, the Termux source and free space first, and it's safe to run again. If a step fails, it names that step and you can still test offline editing with `taba8-check first-run --fallback` in native Termux (needs `git`, `nano` and `curl`). After restarting the tablet, run `webdev` and then `taba8-check verify`. `bash ~/TabA8project/tablet/termux-setup.sh backup` archives the guest and bundles the workspace into `Documents/taba8-backups` once `termux-setup-storage` has been allowed. Check results build up in `~/taba8-issue-3-results.md` (inside the guest, or in the Termux home for `--fallback` and failed setup steps). They contain only versions, PASS/FAIL lines and a commit hash from the throwaway repo, so you can copy them into `docs/test-notes/issue-3.md`. Run the tests on the PC with `bash tests/run.sh`.
 
 The manual steps below are what the scripts do.
 

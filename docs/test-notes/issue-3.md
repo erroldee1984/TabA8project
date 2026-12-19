@@ -25,7 +25,7 @@ On a fresh Termux, `pkg install git` failed (`CANNOT LINK EXECUTABLE "git": libr
 
 ## verify (linux workspace): PASS
 
-Run after restarting the tablet.
+Run after restarting the tablet (confirmed).
 
 - Date: 2026-12-19 20:22
 - PASS commit: 592b15e unchanged
@@ -35,4 +35,4 @@ Run after restarting the tablet.
 ## Repeatable steps
 
 - Start: open Termux, run `webdev`, then `cd ~/tab-a8-workspace`.
-- Back up: `exit` the guest, then run `bash ~/TabA8project/tablet/termux-setup.sh backup` (needs `termux-setup-storage` once). Backups go to `Documents/taba8-backups`.
+- Back up (ran successfully on the tablet): `exit` the guest, then run `bash ~/TabA8project/tablet/termux-setup.sh backup` (needs `termux-setup-storage` once). Backups go to `Documents/taba8-backups`.

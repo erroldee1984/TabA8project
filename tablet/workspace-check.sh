@@ -54,19 +54,33 @@ check_tools() {
   local fallback="$1" got
   if [[ "$fallback" != fallback ]]; then
     if command -v node >/dev/null 2>&1; then
-      got=$(node -p 'process.platform + " " + process.arch')
-      if [[ "$got" == "$EXPECT_PLATFORM $EXPECT_ARCH" ]]; then pass "platform: $got"
-      else flunk "platform: $got (expected $EXPECT_PLATFORM $EXPECT_ARCH)"; fi
-      got=$(node --version)
-      if [[ "$got" == "v$NODE_MAJOR".* ]]; then pass "node: $got"
-      else flunk "node: $got (expected v$NODE_MAJOR)"; fi
+      if got=$(node -p 'process.platform + " " + process.arch' 2>/dev/null); then
+        if [[ "$got" == "$EXPECT_PLATFORM $EXPECT_ARCH" ]]; then pass "platform: $got"
+        else flunk "platform: $got (expected $EXPECT_PLATFORM $EXPECT_ARCH)"; fi
+      else
+        flunk "platform: node failed to run"
+      fi
+      if got=$(node --version 2>/dev/null); then
+        if [[ "$got" == "v$NODE_MAJOR".* ]]; then pass "node: $got"
+        else flunk "node: $got (expected v$NODE_MAJOR)"; fi
+      else
+        flunk "node: failed to run"
+      fi
     else
       flunk "node: not installed"
     fi
-    if command -v npm >/dev/null 2>&1; then pass "npm: $(npm --version 2>/dev/null)"
+    if command -v npm >/dev/null 2>&1; then
+      if got=$(npm --version 2>/dev/null); then pass "npm: $got"
+      else flunk "npm: failed to run"; fi
     else flunk "npm: not installed"; fi
+  else
+    if command -v curl >/dev/null 2>&1; then pass "network probe: curl"
+    elif command -v node >/dev/null 2>&1; then pass "network probe: node"
+    else flunk "network probe: need curl or node"; fi
   fi
-  if command -v git >/dev/null 2>&1; then pass "git: $(git --version | awk '{print $3}')"
+  if command -v git >/dev/null 2>&1; then
+    if got=$(git --version 2>/dev/null); then pass "git: $(awk '{print $3}' <<< "$got")"
+    else flunk "git: failed to run"; fi
   else flunk "git: not installed"; fi
   if command -v "$EDITOR_CMD" >/dev/null 2>&1; then pass "editor: $(basename "$EDITOR_CMD")"
   else flunk "editor: $EDITOR_CMD not found"; fi
@@ -79,14 +93,19 @@ check_tools() {
   esac
 }
 
-# online succeeds when the probe URL answers.
+# online returns 0 when the probe URL answers, 2 when no probe tool runs.
 online() {
+  local rc=0
   if command -v curl >/dev/null 2>&1; then
     # Any HTTP answer, even an error status, means the network is up.
-    curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null
+    curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null || rc=$?
+  elif command -v node >/dev/null 2>&1; then
+    node -e "fetch(process.argv[1],{signal:AbortSignal.timeout(${PROBE_TIMEOUT}000)}).then(()=>process.exit(0),()=>process.exit(1))" "$PROBE_URL" 2>/dev/null || rc=$?
   else
-    node -e "fetch(process.argv[1],{signal:AbortSignal.timeout(${PROBE_TIMEOUT}000)}).then(()=>process.exit(0),()=>process.exit(1))" "$PROBE_URL" 2>/dev/null
+    return 2
   fi
+  if (( rc == 126 || rc == 127 )); then return 2; fi
+  return "$rc"
 }
 
 record_results() {
@@ -101,8 +120,13 @@ record_results() {
 }
 
 first_run() {
-  local fallback="${1:-}" i msg out
-  [[ "$fallback" == --fallback ]] && fallback=fallback || fallback=""
+  local fallback="" i msg out rc
+  case "${1:-}" in
+    "") fallback="" ;;
+    --fallback) fallback=fallback ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  if (( $# > 1 )); then usage >&2; exit 2; fi
   set_mode "$fallback"
 
   printf 'Checking tools\n'
@@ -133,7 +157,14 @@ first_run() {
   printf '\n'
   for (( i = 1; i <= TRIES; i++ )); do
     ask "Turn off Wi-Fi and mobile data on the tablet, then press Enter."
-    if ! online; then break; fi
+    rc=0
+    online || rc=$?
+    if (( rc == 2 )); then
+      flunk "offline: need working curl or node to check the network"
+      record_results first-run
+      return 1
+    fi
+    if (( rc != 0 )); then break; fi
     printf '  The network still answers.\n'
   done
   if (( i > TRIES )); then
@@ -144,10 +175,10 @@ first_run() {
   pass "offline: no network during the edit"
 
   for (( i = 1; i <= TRIES; i++ )); do
-    ask "Type the new message you'll put in $FILE (without quotes or backslashes):"
+    ask "Type the new message you'll put in $FILE (without single quotes or backslashes):"
     msg=$(cat "$ANSWER")
     if [[ -n "$msg" && "$msg" != "$SEED" && "$msg" != *"'"* && "$msg" != *\\* ]]; then break; fi
-    printf '  Use a message that differs from [%s], without quotes or backslashes.\n' "$SEED"
+    printf '  Use a message that differs from [%s], without single quotes or backslashes.\n' "$SEED"
   done
   if (( i > TRIES )); then
     flunk "edit: no usable message entered"
@@ -173,7 +204,13 @@ first_run() {
   fi
   pass "output: $out"
 
-  if online; then
+  rc=0
+  online || rc=$?
+  if (( rc == 2 )); then
+    flunk "offline: need working curl or node to check the network"
+    record_results first-run
+    return 1
+  elif (( rc == 0 )); then
     flunk "offline: network came back before the commit"
     record_results first-run
     return 1
@@ -191,7 +228,7 @@ first_run() {
 state_get() { grep "^$1=" "$STATE" 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
 
 verify() {
-  local want got
+  local want got status
   if [[ ! -f "$STATE" ]]; then
     printf 'No saved workspace. Run taba8-check first-run first.\n' >&2
     return 1
@@ -203,11 +240,19 @@ verify() {
     return 1
   fi
   cd "$WORKSPACE"
-  want=$(state_get commit); got=$(git rev-parse HEAD)
-  if [[ "$got" == "$want" ]]; then pass "commit: ${got:0:7} unchanged"
-  else flunk "commit: HEAD is ${got:0:7}, expected ${want:0:7}"; fi
-  if [[ -z "$(git status --porcelain)" ]]; then pass "tree: clean"
-  else flunk "tree: uncommitted changes"; fi
+  want=$(state_get commit)
+  if got=$(git rev-parse HEAD 2>/dev/null); then
+    if [[ "$got" == "$want" ]]; then pass "commit: ${got:0:7} unchanged"
+    else flunk "commit: HEAD is ${got:0:7}, expected ${want:0:7}"; fi
+  else
+    flunk "commit: could not read HEAD"
+  fi
+  if status=$(git status --porcelain 2>/dev/null); then
+    if [[ -z "$status" ]]; then pass "tree: clean"
+    else flunk "tree: uncommitted changes"; fi
+  else
+    flunk "tree: could not read git status"
+  fi
   want=$(state_get output); got=$("${RUN[@]}" 2>&1 || true)
   if [[ "$got" == "$want" ]]; then pass "output: $got"
   else flunk "output: [$got], expected [$want]"; fi
@@ -220,12 +265,16 @@ trap 'rm -f "$ANSWER"' EXIT
 
 case "${1:-}" in
   tools)
+    (( $# == 1 )) || { usage >&2; exit 2; }
     set_mode linux
     check_tools ""
     (( ! FAILED ))
     ;;
-  first-run) first_run "${2:-}" ;;
-  verify) verify ;;
+  first-run) shift; first_run "$@" ;;
+  verify)
+    (( $# == 1 )) || { usage >&2; exit 2; }
+    verify
+    ;;
   -h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

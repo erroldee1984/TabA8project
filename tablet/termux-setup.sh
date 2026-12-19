@@ -59,7 +59,7 @@ native Termux Git and nano:
 
   taba8-check first-run --fallback
 
-The fallback needs Termux's git and nano: pkg install git nano
+The fallback needs Termux's git, nano and curl: pkg install git nano curl
 Keep the Linux workspace test open in issue #3 until it passes.
 EOF
   if [[ "$1" == "install the Node 24 guest" ]]; then
@@ -127,7 +127,7 @@ bundle_ok() {
 }
 
 backup() {
-  local shared="$HOME/storage/shared" dir stamp
+  local shared="$HOME/storage/shared" dir stamp bundle_saved=0
   if [[ ! -d "$shared" ]]; then
     printf 'Shared storage is not set up. Run termux-setup-storage, allow access, then try again.\n' >&2
     exit 1
@@ -144,6 +144,7 @@ backup() {
       bash -c 'cd "$HOME/tab-a8-workspace" && git bundle create - --all' > "$dir/tab-a8-workspace-$stamp.bundle"; then
     # The bundle streams through proot-distro's stdout, so check nothing else got mixed in.
     if bundle_ok "$dir/tab-a8-workspace-$stamp.bundle"; then
+      bundle_saved=1
       printf '  wrote %s\n' "$dir/tab-a8-workspace-$stamp.bundle"
     else
       rm -f "$dir/tab-a8-workspace-$stamp.bundle"
@@ -161,8 +162,10 @@ Backups are in Documents/taba8-backups on the tablet's shared storage.
 Copy them off the tablet before clearing Termux data or uninstalling it.
 
 Restore the whole guest:   proot-distro restore $dir/$GUEST-$stamp.tar.gz
-Restore just the repo:     git clone $dir/tab-a8-workspace-$stamp.bundle tab-a8-workspace
 EOF
+  if (( bundle_saved )); then
+    printf 'Restore just the repo:     git clone %s/tab-a8-workspace-%s.bundle tab-a8-workspace\n' "$dir" "$stamp"
+  fi
 }
 
 case "${1:-}" in

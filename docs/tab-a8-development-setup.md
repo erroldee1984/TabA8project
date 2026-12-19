@@ -100,6 +100,11 @@ pkg install -y git
 git clone https://github.com/erroldee1984/TabA8project.git ~/TabA8project
 bash ~/TabA8project/tablet/termux-setup.sh install
 webdev
+```
+
+Inside the guest (opened by `webdev`):
+
+```sh
 taba8-check first-run
 ```
 

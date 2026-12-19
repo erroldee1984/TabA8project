@@ -90,8 +90,14 @@ eq  "still makes the offline commit" "$(git -C "$(ws)" rev-list --count HEAD 2>/
 
 fresh quote
 out=$(printf '\n%s\n%s\n' "it's here" "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
-eq  "asks again when the message has a quote" "$rc" "0"
-has "explains the quote rule" "$out" "without quotes or backslashes"
+eq  "asks again when the message has a single quote" "$rc" "0"
+has "explains the single-quote rule" "$out" "without single quotes or backslashes"
+
+fresh dquote
+STUB_MSG='say "hi"'
+out=$(printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "accepts double quotes in the message" "$rc" "0"
+eq  "script prints the double-quoted edit" "$(node "$(ws)/hello.js" 2>/dev/null)" "$STUB_MSG"
 
 fresh editor-fail
 printf '#!/usr/bin/env bash\n"%s" "$@"\nexit 1\n' "$TMP/editor" > "$TMP/editor-exit1"; chmod +x "$TMP/editor-exit1"
@@ -140,6 +146,29 @@ out=$(bash "$CHECK" verify 2>&1); rc=$?
 eq  "fails before any first-run" "$rc" "1"
 has "says to run first-run" "$out" "first-run"
 
+fresh badtools
+BADBIN="$TMP/badbin"; mkdir -p "$BADBIN"
+printf '#!/usr/bin/env bash\nexit 126\n' > "$BADBIN/node"; chmod +x "$BADBIN/node"
+out=$(PATH="$BADBIN:$PATH" bash "$CHECK" tools 2>&1); rc=$?
+eq  "fails cleanly when node cannot execute" "$rc" "1"
+has "records node platform failure" "$out" "FAIL platform: node failed to run"
+has "records node version failure" "$out" "FAIL node: failed to run"
+printf '#!/usr/bin/env bash\nexit 126\n' > "$BADBIN/npm"; chmod +x "$BADBIN/npm"
+printf '#!/usr/bin/env bash\nexit 126\n' > "$BADBIN/git"; chmod +x "$BADBIN/git"
+out=$(PATH="$BADBIN:$PATH" bash "$CHECK" tools 2>&1); rc=$?
+eq  "fails cleanly when npm and git cannot execute" "$rc" "1"
+has "records npm exec failure" "$out" "FAIL npm: failed to run"
+has "records git exec failure" "$out" "FAIL git: failed to run"
+
+fresh unborn
+mkdir -p "$(ws)"
+git -C "$(ws)" init -q -b main
+printf 'mode=linux\ncommit=deadbeef\noutput=%s\n' "$STUB_MSG" > "$HOME/.taba8-workspace-state"
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "fails cleanly on an unborn HEAD" "$rc" "1"
+has "names the unreadable HEAD" "$out" "FAIL commit: could not read HEAD"
+has "records unborn HEAD failure" "$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)" "verify (linux workspace): FAIL"
+
 echo "fallback"
 fresh fallback
 out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_NODE_MAJOR=99 bash "$CHECK" first-run --fallback 2>&1); rc=$?
@@ -149,10 +178,52 @@ has "records fallback mode" "$(cat "$HOME/taba8-issue-3-results.md")" "first-run
 out=$(TABA8_NODE_MAJOR=99 bash "$CHECK" verify 2>&1); rc=$?
 eq  "verifies the fallback workspace" "$rc" "0"
 
+mk_noprobe_bin() {
+  local dir="$1" tool
+  mkdir -p "$dir"
+  for tool in awk basename bash cat chmod cut date git grep id mkdir mktemp rm sed tail; do
+    ln -sf "$(command -v "$tool")" "$dir/$tool"
+  done
+}
+
+NOPROBE="$TMP/noprobe"; mk_noprobe_bin "$NOPROBE"
+fresh fallback-noprobe
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NOPROBE" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails without curl or node in fallback" "$rc" "1"
+has "names the missing probe tool" "$out" "FAIL network probe: need curl or node"
+has "records missing probe failure" "$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)" "first-run (native Termux fallback): FAIL"
+
+fresh fallback-brokencurl
+BROKEN="$TMP/brokencurl"; mk_noprobe_bin "$BROKEN"
+printf '#!/bin/sh\nexit 127\n' > "$BROKEN/curl"; chmod +x "$BROKEN/curl"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$BROKEN" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails when curl cannot execute and node is absent" "$rc" "1"
+has "reports missing working probe tool" "$out" "FAIL offline: need working curl or node"
+eq  "makes no offline commit with broken probe" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+fresh fallback-lostcurl
+LOST="$TMP/lostcurl"; mk_noprobe_bin "$LOST"
+printf '#!/bin/sh\nexit 7\n' > "$LOST/curl"; chmod +x "$LOST/curl"
+printf '#!/bin/sh\nprintf "%%s\\n" "$STUB_MSG" > "$1"\nrm -f "%s/curl"\n' "$LOST" > "$TMP/editor-drop-curl"
+chmod +x "$TMP/editor-drop-curl"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$LOST" TABA8_EDITOR="$TMP/editor-drop-curl" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails if the probe tool vanishes before commit" "$rc" "1"
+has "reports missing probe before commit" "$out" "FAIL offline: need working curl or node"
+eq  "makes no commit after probe vanishes" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
 echo "usage"
 out=$(bash "$CHECK" bogus 2>&1); rc=$?
 eq  "rejects unknown commands" "$rc" "2"
 has "prints usage" "$out" "Usage:"
+out=$(bash "$CHECK" first-run --falback 2>&1); rc=$?
+eq  "rejects unknown first-run flags" "$rc" "2"
+has "prints usage for bad first-run flag" "$out" "Usage:"
+out=$(bash "$CHECK" first-run --fallback extra 2>&1); rc=$?
+eq  "rejects extra first-run arguments" "$rc" "2"
+out=$(bash "$CHECK" tools --bogus 2>&1); rc=$?
+eq  "rejects extra tools arguments" "$rc" "2"
+out=$(bash "$CHECK" verify --bogus 2>&1); rc=$?
+eq  "rejects extra verify arguments" "$rc" "2"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

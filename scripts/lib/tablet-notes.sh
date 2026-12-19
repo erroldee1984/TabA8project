@@ -10,8 +10,8 @@ TABLET_MODEL="SM-X200"
 : "${NOTES_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/taba8/issue-1.state}"
 
 # redact TEXT masks emails, IPv4 addresses (with optional port), Samsung-style
-# serials and standalone codes of 6+ digits. Version numbers, dates and the
-# dotted build number survive.
+# serials, hyphenated alphanumeric codes and standalone codes of 6+ digits.
+# Version numbers, dates and the dotted build number survive.
 redact() {
   printf '%s' "$1" | sed -E \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \

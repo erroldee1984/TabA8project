@@ -190,7 +190,7 @@ finish() {
 # Run from anywhere: scripts/issue-1-prepare-tablet.sh
 # Each run starts a fresh record, kept (redacted) in $NOTES_STATE and written to
 # docs/test-notes/issue-1.md at the end. Nothing on the tablet is changed by
-# this script: ADB is used only to read properties and settings.
+# this script: ADB is used only to read properties, settings and package versions.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/tablet-notes.sh

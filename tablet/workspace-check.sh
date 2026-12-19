@@ -104,11 +104,11 @@ online() {
     curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null || rc=$?
     case "$rc" in
       0) return 0 ;;
-      5|6|7|18|28|35|52|55|56|97) return 1 ;;
+      5|6|7|28) return 1 ;;
       *) return 2 ;;
     esac
   elif command -v node >/dev/null 2>&1; then
-    node -e 'const u=new URL(process.argv[1]);if(u.protocol!=="http:"&&u.protocol!=="https:")process.exit(2);const t=Number(process.argv[2]);if(!(t>0))process.exit(2);fetch(u,{signal:AbortSignal.timeout(t*1000)}).then(()=>process.exit(0),()=>process.exit(3))' "$PROBE_URL" "$PROBE_TIMEOUT" 2>/dev/null || rc=$?
+    node -e 'const u=new URL(process.argv[1]);if((u.protocol!=="http:"&&u.protocol!=="https:")||u.username||u.password)process.exit(2);const t=Number(process.argv[2]);if(!(t>0))process.exit(2);fetch(u,{redirect:"manual",signal:AbortSignal.timeout(t*1000)}).then(()=>process.exit(0),()=>process.exit(3))' "$PROBE_URL" "$PROBE_TIMEOUT" 2>/dev/null || rc=$?
     case "$rc" in
       0) return 0 ;;
       3) return 1 ;;

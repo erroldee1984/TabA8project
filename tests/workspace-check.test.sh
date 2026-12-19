@@ -206,7 +206,7 @@ eq  "fails when curl cannot execute and node is absent" "$rc" "1"
 has "reports probe failure for broken curl" "$out" "FAIL offline: probe failed"
 eq  "makes no offline commit with broken probe" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
 
-for code in 1 3 4 43; do
+for code in 1 3 4 18 35 43 52 55 56 97; do
   fresh "fallback-curl-err-$code"
   CURLERR="$TMP/curlerr-$code"; mk_noprobe_bin "$CURLERR"
   printf '#!/bin/sh\nexit %s\n' "$code" > "$CURLERR/curl"; chmod +x "$CURLERR/curl"
@@ -231,32 +231,54 @@ out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$CURLOFF" bash "$CHECK" first-run --fa
 eq  "treats curl exit 7 as offline" "$rc" "0"
 eq  "commits when curl reports network unreachable" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
 
-fresh fallback-node-err
-NODEERR="$TMP/nodeerr"; mk_noprobe_bin "$NODEERR"
-printf '#!/bin/sh\nexit 1\n' > "$NODEERR/node"; chmod +x "$NODEERR/node"
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEERR" bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "fails when node probe exits 1" "$rc" "1"
-has "reports probe failure for node exit 1" "$out" "FAIL offline: probe failed"
-eq  "makes no commit when node probe exits 1" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+if [[ ! -x /usr/local/bin/curl ]]; then
+  fresh fallback-node-err
+  NODEERR="$TMP/nodeerr"; mk_noprobe_bin "$NODEERR"
+  printf '#!/bin/sh\nexit 1\n' > "$NODEERR/node"; chmod +x "$NODEERR/node"
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEERR" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails when node probe exits 1" "$rc" "1"
+  has "reports probe failure for node exit 1" "$out" "FAIL offline: probe failed"
+  eq  "makes no commit when node probe exits 1" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
 
-NODEBIN="$TMP/nodebin"; mk_noprobe_bin "$NODEBIN"
-ln -sf "$(command -v node)" "$NODEBIN/node"
-fresh fallback-node-badtimeout
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_PROBE_TIMEOUT=abc bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "fails when node probe timeout is non-numeric" "$rc" "1"
-has "reports probe failure for bad node timeout" "$out" "FAIL offline: probe failed"
-eq  "makes no commit for bad node timeout" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+  NODEBIN="$TMP/nodebin"; mk_noprobe_bin "$NODEBIN"
+  ln -sf "$(command -v node)" "$NODEBIN/node"
+  fresh fallback-node-badtimeout
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_PROBE_TIMEOUT=abc bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails when node probe timeout is non-numeric" "$rc" "1"
+  has "reports probe failure for bad node timeout" "$out" "FAIL offline: probe failed"
+  eq  "makes no commit for bad node timeout" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
 
-fresh fallback-node-badurl
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_OFFLINE_PROBE="file:///etc/hostname" bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "fails when node probe URL scheme is unsupported" "$rc" "1"
-has "reports probe failure for unsupported node URL" "$out" "FAIL offline: probe failed"
-eq  "makes no commit for unsupported node URL" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+  fresh fallback-node-badurl
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_OFFLINE_PROBE="file:///etc/hostname" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails when node probe URL scheme is unsupported" "$rc" "1"
+  has "reports probe failure for unsupported node URL" "$out" "FAIL offline: probe failed"
+  eq  "makes no commit for unsupported node URL" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
 
-fresh fallback-node-offline
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "treats real node fetch rejection as offline" "$rc" "0"
-eq  "commits when node probe reports offline" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
+  fresh fallback-node-creds
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_OFFLINE_PROBE="http://user:pass@127.0.0.1:9/" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails when node probe URL has credentials" "$rc" "1"
+  has "reports probe failure for credentialed node URL" "$out" "FAIL offline: probe failed"
+  eq  "makes no commit for credentialed node URL" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+  fresh fallback-node-redirect
+  node -e 'require("http").createServer((_,r)=>{r.writeHead(302,{Location:"http://127.0.0.1:9/"});r.end()}).listen(0,"127.0.0.1",function(){require("fs").writeFileSync(process.argv[1],String(this.address().port))})' "$TMP/redir-port" &
+  redir_pid=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [[ -s "$TMP/redir-port" ]] && break; sleep 0.05; done
+  redir_port=$(cat "$TMP/redir-port" 2>/dev/null || true)
+  out=$(printf '\n\n\n\n' | PATH="$NODEBIN" TABA8_OFFLINE_PROBE="http://127.0.0.1:$redir_port/" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  kill "$redir_pid" 2>/dev/null || true
+  wait "$redir_pid" 2>/dev/null || true
+  eq  "treats a redirect to a dead target as online in node" "$rc" "1"
+  has "says the network is still up on redirect" "$out" "still online"
+  eq  "makes no commit on redirect while online" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+  fresh fallback-node-offline
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "treats real node fetch rejection as offline" "$rc" "0"
+  eq  "commits when node probe reports offline" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
+else
+  printf '  skip fallback-node-* (/usr/local/bin provides curl)\n'
+fi
 
 fresh fallback-lostcurl
 LOST="$TMP/lostcurl"; mk_noprobe_bin "$LOST"

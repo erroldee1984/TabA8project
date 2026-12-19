@@ -17,6 +17,7 @@ redact() {
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \
     -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?([^0-9.]|$)/\1[redacted-ip]\4/g' \
     -e 's/(^|[^A-Za-z0-9])R[0-9][A-Z0-9]{9}([^A-Za-z0-9]|$)/\1[redacted-serial]\2/g' \
+    -e 's/(^|[^A-Za-z0-9])[A-Z0-9]{3,}(-[A-Z0-9]{3,})+([^A-Za-z0-9]|$)/\1[redacted-code]\3/g' \
     -e ':c' -e 's/(^|[^A-Za-z0-9.])[0-9]{6,}([^A-Za-z0-9.]|$)/\1[redacted-code]\2/g' -e 'tc'
 }
 
@@ -79,6 +80,10 @@ tablet_facts() {
   [[ "$timeout" =~ ^[0-9]+$ ]] && timeout=$((timeout / 1000)) || timeout=unknown
   printf 'screen_timeout_s=%s\n' "$timeout"
 
+  timeout=$(_adb_shell "$s" "settings get secure lock_screen_lock_after_timeout")
+  [[ "$timeout" =~ ^[0-9]+$ ]] && timeout=$((timeout / 1000)) || timeout=unknown
+  printf 'lock_after_s=%s\n' "$timeout"
+
   show=$(_adb_shell "$s" "settings get secure lock_screen_show_notifications")
   private=$(_adb_shell "$s" "settings get secure lock_screen_allow_private_notifications")
   if [[ "$show" == 0 || "$private" == 0 ]]; then private=hidden
@@ -103,12 +108,35 @@ notes_set() {
   mv "$tmp" "$NOTES_STATE"
 }
 
+# notes_reset forgets every saved answer, so each run records a fresh test.
+notes_reset() {
+  rm -f "$NOTES_STATE"
+}
+
 # notes_get KEY prints the stored value, or nothing.
 notes_get() {
   [[ -f "$NOTES_STATE" ]] || return 0
   local line
   line=$(grep "^${1}=" "$NOTES_STATE" | tail -n1) || return 0
   printf '%s' "${line#*=}"
+}
+
+# lock_down_reasons prints one line per reason the lock-down criterion fails,
+# judged from the saved notes. No output means it passes.
+lock_down_reasons() {
+  local t
+  [[ "$(notes_get lock_confirmed)" == yes ]] || echo "screen lock, auto-lock or notification privacy not confirmed"
+  [[ "$(notes_get oem_unlocking)" == on ]] && echo "OEM unlocking is on"
+  [[ "$(notes_get bootloader_locked)" == no ]] && echo "bootloader is unlocked"
+  if [[ "$(notes_get usb_debugging_after)" != off || "$(notes_get wireless_debugging)" == on ]]; then
+    echo "debugging still on"
+  fi
+  [[ "$(notes_get lockscreen_private_content)" == shown ]] && echo "lock screen shows notification content"
+  t=$(notes_get screen_timeout_s)
+  [[ "$t" =~ ^[0-9]+$ ]] && (( t > 60 )) && echo "screen timeout is ${t}s"
+  t=$(notes_get lock_after_s)
+  [[ "$t" =~ ^[0-9]+$ ]] && (( t > 30 )) && echo "auto-lock delay is ${t}s"
+  return 0
 }
 
 CRITERIA=(crit_updates crit_lock crit_t3 crit_input crit_baseline)
@@ -144,7 +172,9 @@ render_notes() {
   _field "OEM unlocking" oem_unlocking
   _field "Wireless debugging" wireless_debugging
   _field "USB debugging after the test" usb_debugging_after
-  _field "Auto-lock (seconds)" screen_timeout_s
+  _field "Old apps restored" apps_restored
+  _field "Screen timeout (seconds)" screen_timeout_s
+  _field "Auto-lock delay (seconds)" lock_after_s
   _field "Lock-screen private content" lockscreen_private_content
   _field "Chrome" chrome_version
   _field "Android System WebView" webview_version

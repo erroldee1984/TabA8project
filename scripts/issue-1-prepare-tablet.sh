@@ -188,7 +188,7 @@ finish() {
 # Issue #1: prepare the Galaxy Tab A8 (SM-X200) on locked One UI.
 # https://github.com/erroldee1984/TabA8project/issues/1
 # Run from anywhere: scripts/issue-1-prepare-tablet.sh
-# Results are kept (redacted) in $NOTES_STATE and written to
+# Each run starts a fresh record, kept (redacted) in $NOTES_STATE and written to
 # docs/test-notes/issue-1.md at the end. Nothing on the tablet is changed by
 # this script: ADB is used only to read properties and settings.
 
@@ -203,6 +203,7 @@ verdict() {
   local key="$1" reason=""
   if confirm "$2"; then
     notes_set "$key" pass
+    notes_set "${key}_note" ""
   else
     notes_set "$key" fail
     printf '  %sWhat went wrong? (no codes, emails or serials)%s ' "$BOLD" "$RESET"
@@ -230,6 +231,7 @@ record() {
 TOTAL_STAGES=9
 
 banner "Issue #1: prepare the Tab A8 on locked One UI"
+notes_reset
 notes_set date "$(date +%F)"
 
 stage "Fresh start"
@@ -239,6 +241,11 @@ step "Sign in to Google so Play works, but skip restoring old apps (choose 'Don'
 step "Skip Samsung Smart Switch and any optional app suggestions."
 warn "Don't turn on OEM unlocking. This plan keeps the bootloader locked."
 pause "Press Enter when you reach the home screen."
+if confirm "Did you skip restoring your old apps?"; then
+  notes_set apps_restored no
+else
+  notes_set apps_restored yes
+fi
 
 stage "System and app updates"
 step "Settings → Software update → Download and install. Install every update, then restart."
@@ -249,6 +256,10 @@ step "Check that Chrome and Android System WebView are both updated."
 record play_system_update "Google Play system update date shown (e.g. 2026-11-01):"
 note "The Android security patch date is recorded separately in stage 4."
 verdict crit_updates "Is everything installed and up to date?"
+if [[ "$(notes_get apps_restored)" == yes ]]; then
+  notes_set crit_updates fail
+  notes_set crit_updates_note "old apps were restored; reset and set up again without restoring"
+fi
 
 stage "Lock screen and privacy"
 step "Settings → Lock screen → Screen lock type: use a PIN of 6+ digits, or a password."
@@ -281,8 +292,12 @@ if confirm "Read them over wireless debugging now?"; then
   rc=0; serial=$(find_tablet) || rc=$?
   case "$rc" in
     0)
-      while IFS='=' read -r k v; do notes_set "$k" "$v"; done < <(tablet_facts "$serial")
-      notes_set adb_checked yes
+      if facts=$(tablet_facts "$serial"); then
+        while IFS='=' read -r k v; do notes_set "$k" "$v"; done <<< "$facts"
+        notes_set adb_checked yes
+      else
+        warn "Couldn't read the tablet, so enter the details by hand."
+      fi
       say "Read from the tablet:"
       for k in android security_patch build bootloader_locked oem_unlocking screen_timeout_s lockscreen_private_content; do
         note "  $k = $(notes_get "$k")"
@@ -310,37 +325,35 @@ step "Settings → Developer options → USB debugging: off."
 step "Settings → Developer options → Revoke USB debugging authorisations."
 step "Confirm OEM unlocking is still off."
 if (( ADB_USED )); then
+  pause "Press Enter once debugging is off, and I'll check the tablet no longer answers."
+  # Check before disconnecting: a disconnected tablet never answers, even with debugging on.
+  rc=0; find_tablet >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) warn "The tablet still answers over ADB, so debugging is still on."
+       notes_set usb_debugging_after on ;;
+    1) notes_set usb_debugging_after off
+       notes_set wireless_debugging off ;;
+    *) ADB_USED=0 ;;
+  esac
   [[ -n "${connect_addr:-}" ]] && { "$ADB" disconnect "$connect_addr" >/dev/null 2>&1 || true; }
-  pause "Press Enter once debugging is off, and I'll check the tablet is no longer reachable."
-  if find_tablet >/dev/null 2>&1; then
-    warn "The tablet still answers over ADB. Turn debugging off and re-run this stage."
-    notes_set usb_debugging_after on
-  else
-    notes_set usb_debugging_after off
-    notes_set wireless_debugging off
-  fi
-else
+fi
+if (( ! ADB_USED )); then
   if confirm "Are USB and wireless debugging both off?"; then
     notes_set usb_debugging_after off
+    notes_set wireless_debugging off
   else
     notes_set usb_debugging_after on
+    notes_set wireless_debugging on
   fi
 fi
-lock_reasons=()
-[[ "$(notes_get lock_confirmed)" == yes ]] || lock_reasons+=("screen lock, auto-lock or notification privacy not confirmed")
-[[ "$(notes_get oem_unlocking)" == on ]] && lock_reasons+=("OEM unlocking is on")
-[[ "$(notes_get bootloader_locked)" == no ]] && lock_reasons+=("bootloader is unlocked")
-[[ "$(notes_get usb_debugging_after)" == off ]] || lock_reasons+=("debugging still on")
-[[ "$(notes_get lockscreen_private_content)" == shown ]] && lock_reasons+=("lock screen shows notification content")
-t=$(notes_get screen_timeout_s)
-[[ "$t" =~ ^[0-9]+$ ]] && (( t > 60 )) && lock_reasons+=("screen timeout is ${t}s")
-if (( ${#lock_reasons[@]} == 0 )); then
+lock_reasons=$(lock_down_reasons)
+if [[ -z "$lock_reasons" ]]; then
   notes_set crit_lock pass
   say "Lock-down checks pass."
 else
   notes_set crit_lock fail
-  notes_set crit_lock_note "$(IFS=';'; echo "${lock_reasons[*]}")"
-  warn "Lock-down needs attention: ${lock_reasons[*]}"
+  notes_set crit_lock_note "${lock_reasons//$'\n'/; }"
+  warn "Lock-down needs attention: ${lock_reasons//$'\n'/; }"
 fi
 pause
 
@@ -350,11 +363,16 @@ step "On the tablet, open the Android link from that page (or search Play for T3
 step "Open T3 Code and go as far as the sign-in screen. You don't need to sign in yet."
 step "If Play says the app isn't compatible, open https://app.t3.codes in Chrome instead."
 record t3_client "Which client reached sign-in? (app / browser):"
-if [[ "$(notes_get t3_client)" == browser* ]]; then
+client=$(notes_get t3_client)
+if [[ "${client,,}" == browser* ]]; then
   record t3_reason "Why the browser? (e.g. Play listing incompatible):"
 fi
 note "Don't paste pairing links, device codes or your email here."
 verdict crit_t3 "Did T3 Code open and reach its sign-in screen?"
+if [[ "${client,,}" == browser* && -z "$(notes_get t3_reason)" ]]; then
+  notes_set crit_t3 fail
+  notes_set crit_t3_note "browser client used without recording why"
+fi
 
 stage "Touch and keyboard"
 step "Open T3 Code full screen, then switch to Chrome and back using Recents, three times."

@@ -24,6 +24,8 @@ eq  "masks IPv4 addresses with ports" "$(redact 'host 192.168.5.14:32865 up')" '
 eq  "masks 6+ digit codes" "$(redact 'pairing code 482913 and 12345678')" 'pairing code [redacted-code] and [redacted-code]'
 eq  "keeps version numbers and dates" "$(redact 'Chrome 143.0.7499.40 patch 2025-08-01')" 'Chrome 143.0.7499.40 patch 2025-08-01'
 eq  "keeps the build number" "$(redact 'UP1A.231005.007.X200XXS6DYG6')" 'UP1A.231005.007.X200XXS6DYG6'
+eq  "masks hyphenated sign-in codes" "$(redact 'device code ABCD-EFGH and WX7-K9P-Q2M')" 'device code [redacted-code] and [redacted-code]'
+eq  "keeps dates and version suffixes" "$(redact '2025-08-01 48.9.21-31')" '2025-08-01 48.9.21-31'
 eq  "masks a Samsung-style serial" "$(redact 'serial R9TW30ABCDE')" 'serial [redacted-serial]'
 
 echo "find_tablet"
@@ -50,6 +52,7 @@ has "reports verified boot"  "$facts" "verified_boot=green"
 has "reports OEM switch off" "$facts" "oem_unlocking=off"
 has "reports wireless debugging" "$facts" "wireless_debugging=off"
 has "reports auto-lock in seconds" "$facts" "screen_timeout_s=30"
+has "reports lock delay in seconds" "$facts" "lock_after_s=5"
 has "reports private lock-screen content hidden" "$facts" "lockscreen_private_content=hidden"
 has "reports Chrome version"  "$facts" "chrome_version=143.0.7499.40"
 has "reports WebView version" "$facts" "webview_version=143.0.7499.40"
@@ -77,6 +80,23 @@ eq  "notes_get is empty for unknown keys" "$(notes_get nope)" ""
 notes_set multi $'line one\nline two'
 eq  "notes_set flattens newlines" "$(notes_get multi)" "line one / line two"
 lacks "state keeps no raw email" "$(cat "$NOTES_STATE")" "me@example.com"
+
+echo "lock_down_reasons"
+NOTES_STATE="$TMP/lock"
+for kv in lock_confirmed=yes oem_unlocking=off bootloader_locked=yes usb_debugging_after=off wireless_debugging=off lockscreen_private_content=hidden screen_timeout_s=30 lock_after_s=5; do notes_set "${kv%%=*}" "${kv#*=}"; done
+eq  "no reasons when everything is locked down" "$(lock_down_reasons)" ""
+notes_set lock_after_s 1800
+has "flags a long lock delay" "$(lock_down_reasons)" "auto-lock delay is 1800s"
+notes_set lock_after_s 5; notes_set wireless_debugging on
+has "flags wireless debugging left on" "$(lock_down_reasons)" "debugging still on"
+notes_set wireless_debugging off; notes_set oem_unlocking on
+has "flags OEM unlocking" "$(lock_down_reasons)" "OEM unlocking is on"
+notes_set oem_unlocking off; notes_set usb_debugging_after ""
+has "flags unconfirmed debugging" "$(lock_down_reasons)" "debugging still on"
+
+echo "notes_reset"
+notes_reset
+eq  "notes_reset clears saved answers" "$(notes_get oem_unlocking)" ""
 
 echo "render_notes"
 NOTES_STATE="$TMP/render"

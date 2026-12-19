@@ -28,7 +28,7 @@ run() {
 
 echo "manual path, everything passes"
 DEVICES="" run manual \
-  "" "" \
+  "" "" y \
   "2026-11-01" y \
   y \
   n "14" "2025-08-01" "UP1A.231005.007.X200XXS6DYG6" "off" "" \
@@ -46,9 +46,9 @@ has "records no ADB use" "$md" "| Facts read over ADB | no |"
 has "passes overall" "$md" "**Result:** pass"
 if [[ ! -s "$TMP/manual.adb.log" ]] || ! grep -q shell "$TMP/manual.adb.log"; then ok "never touches ADB devices when skipped"; else fail "never touches ADB devices when skipped"; fi
 
-echo "ADB path, a failure with no reason, debugging left on"
+echo "ADB path, old apps restored, a failure with no reason, debugging left on"
 DEVICES="192.168.5.14:32865:SM-A066B R52TABLET01:SM-X200" run adb \
-  "" "" \
+  "" "" n \
   "" n "" \
   y \
   y "192.168.1.9:40000" "192.168.1.9:40001" "" \
@@ -64,6 +64,15 @@ has "reads the build over ADB" "$md" "| Build number | UP1A.231005.007.X200XXS6D
 has "reads bootloader state over ADB" "$md" "| Bootloader locked | yes |"
 has "marks updates as failed" "$md" "- [ ] Updates applied (Samsung, Google Play system, Chrome, WebView, Play apps) (fail)"
 has "flags debugging still on" "$md" "debugging still on"
+has "fails updates when old apps were restored" "$md" "old apps were restored"
+has "records the auto-lock delay" "$md" "| Auto-lock delay (seconds) | 5 |"
+last_devices=$(grep -n '^devices$' "$TMP/adb.adb.log" | tail -n1 | cut -d: -f1)
+disconnect=$(grep -n '^disconnect ' "$TMP/adb.adb.log" | cut -d: -f1)
+if [[ -n "$disconnect" && -n "$last_devices" ]] && (( last_devices < disconnect )); then
+  ok "checks debugging before disconnecting"
+else
+  fail "checks debugging before disconnecting" "$(cat "$TMP/adb.adb.log")"
+fi
 has "records the browser reason" "$md" "Play listing incompatible"
 has "is not passing" "$md" "**Result:** not yet passing"
 lacks "keeps the tablet serial out" "$md" "R52TABLET01"

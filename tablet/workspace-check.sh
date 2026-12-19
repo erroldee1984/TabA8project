@@ -5,10 +5,10 @@
 # termux-setup.sh installs this inside the Linux guest as `taba8-check`.
 # Run it as the normal `node` user:
 #
-#   taba8-check tools              confirm Linux ARM64, Node 24, npm, Git, an editor, a writable home
+#   taba8-check tools              confirm Linux ARM64, Node 24, npm, curl, Git, an editor, a writable home
 #   taba8-check first-run          make a throwaway repo, edit it with Wi-Fi off, commit
 #   taba8-check verify             after restarting the tablet: same commit, clean tree, same output
-#   taba8-check first-run --fallback   same test in native Termux (Git + editor, no Node)
+#   taba8-check first-run --fallback   same test in native Termux (Git, curl + editor, no Node)
 #
 # Results are appended to ~/taba8-issue-3-results.md. They hold versions,
 # PASS/FAIL lines and a commit hash from the throwaway repo: no accounts,
@@ -34,9 +34,9 @@ case ":$PATH:" in
 esac
 
 FAILED=0
-LINES=()
-pass() { LINES+=("PASS $1"); printf '  PASS %s\n' "$1"; }
-flunk() { LINES+=("FAIL $1"); printf '  FAIL %s\n' "$1"; FAILED=1; }
+RESULT_LINES=()
+pass() { RESULT_LINES+=("PASS $1"); printf '  PASS %s\n' "$1"; }
+flunk() { RESULT_LINES+=("FAIL $1"); printf '  FAIL %s\n' "$1"; FAILED=1; }
 ask() { printf '%s ' "$1"; local reply=""; read -r reply || true; printf '%s' "$reply" > "$ANSWER"; }
 
 usage() {
@@ -114,7 +114,7 @@ record_results() {
   {
     printf '\n## %s (%s): %s\n\n' "$title" "$MODE" "$verdict"
     printf -- '- Date: %s\n' "$(date '+%F %H:%M')"
-    for line in "${LINES[@]}"; do printf -- '- %s\n' "$line"; done
+    for line in "${RESULT_LINES[@]}"; do printf -- '- %s\n' "$line"; done
   } >> "$RESULTS"
   printf '\n%s (%s): %s. Results appended to %s\n' "$title" "$MODE" "$verdict" "$RESULTS"
 }

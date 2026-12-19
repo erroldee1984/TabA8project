@@ -68,6 +68,46 @@ has "writes results" "$results" "first-run (linux workspace): PASS"
 has "records offline commit" "$results" "PASS offline: no network during the edit"
 eq  "uses a local-only git identity" "$(git -C "$(ws)" log -1 --format=%ae 2>/dev/null)" "workspace@tab-a8.invalid"
 
+# Regression: Bash's checkwinsize updates LINES to the PTY height after external commands.
+if command -v python3 >/dev/null 2>&1; then
+  fresh pty-lines
+  pty_out=$(python3 - "$CHECK" "$STUB_MSG" <<'PY'
+import errno, fcntl, os, pty, select, struct, subprocess, sys, termios, time
+check, msg = sys.argv[1], sys.argv[2]
+m, s = pty.openpty()
+fcntl.ioctl(s, termios.TIOCSWINSZ, struct.pack("HHHH", 37, 80, 0, 0))
+p = subprocess.Popen(["bash", check, "first-run"], stdin=s, stdout=s, stderr=s, close_fds=True)
+os.close(s)
+os.write(m, f"\n{msg}\n".encode())
+buf = bytearray()
+end = time.time() + 15
+while time.time() < end:
+    r, _, _ = select.select([m], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(m, 4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+        except OSError as e:
+            if e.errno in (errno.EIO, errno.EBADF):
+                break
+            raise
+    if p.poll() is not None and not r:
+        break
+rc = p.wait(timeout=2)
+os.close(m)
+sys.stdout.buffer.write(buf)
+sys.exit(rc)
+PY
+  ); rc=$?
+  eq  "succeeds in a 37-row PTY" "$rc" "0"
+  results=$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)
+  has "keeps the first PASS line in a PTY" "$results" "- PASS platform: linux $NODE_ARCH"
+  if [[ "$results" != *$'\n- 37\n'* ]]; then ok "does not replace results line with PTY row count"
+  else fail "does not replace results line with PTY row count" "found '- 37' in results"; fi
+fi
+
 out=$(printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
 eq  "refuses an existing workspace" "$rc" "1"
 eq  "keeps the existing commits" "$(git -C "$(ws)" rev-list --count HEAD)" "2"

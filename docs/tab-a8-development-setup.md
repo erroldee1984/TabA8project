@@ -108,7 +108,7 @@ Inside the guest (opened by `webdev`):
 taba8-check first-run
 ```
 
-`termux-setup.sh install` checks the architecture, the Termux source and free space first, and it's safe to run again. If a step fails, it names that step and you can still test offline editing with `taba8-check first-run --fallback` in native Termux. After restarting the tablet, run `webdev` and then `taba8-check verify`. `bash ~/TabA8project/tablet/termux-setup.sh backup` archives the guest and bundles the workspace into `Documents/taba8-backups` once `termux-setup-storage` has been allowed. Check results build up in `~/taba8-issue-3-results.md` inside the guest. A failed setup step is written to the same filename in the Termux home. They contain only versions, PASS/FAIL lines and a commit hash from the throwaway repo, so you can copy them into `docs/test-notes/issue-3.md`. Run the tests on the PC with `bash tests/run.sh`.
+`termux-setup.sh install` checks the architecture, the Termux source and free space first, and it's safe to run again. If a step fails, it names that step and you can still test offline editing with `taba8-check first-run --fallback` in native Termux (needs `git`, `nano` and `curl`). After restarting the tablet, run `webdev` and then `taba8-check verify`. `bash ~/TabA8project/tablet/termux-setup.sh backup` archives the guest and bundles the workspace into `Documents/taba8-backups` once `termux-setup-storage` has been allowed. Check results build up in `~/taba8-issue-3-results.md` (inside the guest, or in the Termux home for `--fallback` and failed setup steps). They contain only versions, PASS/FAIL lines and a commit hash from the throwaway repo, so you can copy them into `docs/test-notes/issue-3.md`. Run the tests on the PC with `bash tests/run.sh`.
 
 The manual steps below are what the scripts do.
 
@@ -119,7 +119,7 @@ Use [Termux from F-Droid](https://f-droid.org/packages/com.termux/) and keep any
 ```sh
 pkg update
 pkg upgrade
-pkg install proot-distro git nano
+pkg install proot-distro git nano curl
 uname -m
 df -h "$HOME"
 proot-distro install node:24-bookworm-slim --name webdev

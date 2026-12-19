@@ -330,7 +330,7 @@ if (( ADB_SEEN )); then
   rc=0; serial=$(find_tablet 2>/dev/null) || rc=$?
   case "$rc" in
     0) warn "The tablet still answers over ADB, so debugging is still on."
-       if [[ "$serial" == *:* ]]; then
+       if [[ "$serial" == *:* || "$serial" == *._adb-tls-connect._tcp ]]; then
          notes_set wireless_debugging on
        else
          notes_set usb_debugging_after on

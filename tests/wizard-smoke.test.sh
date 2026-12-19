@@ -126,5 +126,23 @@ has "marks wireless debugging on when wireless SM-X200 answers" "$md" "| Wireles
 has "flags debugging still on for wireless SM-X200" "$md" "debugging still on"
 lacks "leaves unverified USB debugging unrecorded" "$md" "| USB debugging after the test | on |"
 
+echo "mDNS TLS wireless SM-X200 still answering in Stage 5"
+DEVICES="adb-R52TABLET-abc123._adb-tls-connect._tcp:SM-X200" run adb_mdns \
+  "" "" y \
+  "2026-11-01" y \
+  y \
+  y "192.168.1.9:40000" "192.168.1.9:40001" "" \
+  "" "" \
+  "app" y \
+  n y \
+  y \
+  n
+rc=$?
+if (( rc == 0 )); then ok "adb_mdns exits 0"; else fail "adb_mdns exits 0" "rc=$rc; $(tail -5 "$TMP/adb_mdns.out")"; fi
+md=$(cat "$TMP/adb_mdns.md" 2>/dev/null)
+has "marks wireless debugging on for mDNS TLS SM-X200" "$md" "| Wireless debugging | on |"
+has "flags debugging still on for mDNS TLS SM-X200" "$md" "debugging still on"
+lacks "does not mislabel mDNS TLS serial as USB debugging" "$md" "| USB debugging after the test | on |"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

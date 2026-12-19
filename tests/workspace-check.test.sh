@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Tests for tablet/workspace-check.sh. Run: bash tests/workspace-check.test.sh
+# Uses real git and node with overrides for the expected platform, so it runs
+# on the PC as well as the tablet.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CHECK="$ROOT/tablet/workspace-check.sh"
+
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [[ -n "${2:-}" ]] && printf '       %s\n' "$2"; }
+eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else fail "$1" "expected [$3] got [$2]"; fi; }
+has()  { if [[ "$2" == *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] not in: ${2:0:300}"; fi; }
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+NODE_ARCH=$(node -p process.arch)
+NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
+
+# Editor stub: replaces the quoted text in hello.js (or the whole notes file)
+# with $STUB_MSG, the way the owner would in nano.
+cat > "$TMP/editor" <<'EOF'
+#!/usr/bin/env bash
+f="$1"
+if [[ "$f" == *.js ]]; then sed -i "s/'.*'/'${STUB_MSG}'/" "$f"; else printf '%s\n' "$STUB_MSG" > "$f"; fi
+EOF
+chmod +x "$TMP/editor"
+
+# fresh NAME: a clean fake home for one scenario.
+fresh() {
+  H="$TMP/$1"; mkdir -p "$H"
+  export HOME="$H" GIT_CONFIG_NOSYSTEM=1
+  export TABA8_EXPECT_ARCH="$NODE_ARCH" TABA8_NODE_MAJOR="$NODE_MAJOR" TABA8_EDITOR="$TMP/editor"
+  export TABA8_OFFLINE_PROBE="http://127.0.0.1:9/" TABA8_PROBE_TIMEOUT=2
+  export STUB_MSG="Hello offline edit"
+}
+ws() { printf '%s/tab-a8-workspace' "$HOME"; }
+
+echo "tools"
+fresh tools
+out=$(bash "$CHECK" tools 2>&1); rc=$?
+eq  "passes on a matching platform" "$rc" "0"
+has "reports platform and arch" "$out" "PASS platform: linux $NODE_ARCH"
+has "reports node major" "$out" "PASS node: v$NODE_MAJOR"
+has "reports git" "$out" "PASS git:"
+has "reports a writable home" "$out" "PASS home: writable"
+out=$(TABA8_EXPECT_ARCH=arm64 bash "$CHECK" tools 2>&1); rc=$?
+if [[ "$NODE_ARCH" != arm64 ]]; then
+  eq  "fails on the wrong arch" "$rc" "1"
+  has "names the arch failure" "$out" "FAIL platform: linux $NODE_ARCH (expected linux arm64)"
+fi
+out=$(TABA8_NODE_MAJOR=99 bash "$CHECK" tools 2>&1); rc=$?
+eq  "fails on the wrong node major" "$rc" "1"
+has "names the node failure" "$out" "FAIL node:"
+out=$(TABA8_EDITOR=/nonexistent/nano bash "$CHECK" tools 2>&1); rc=$?
+eq  "fails without an editor" "$rc" "1"
+
+echo "first-run"
+fresh first
+out=$(printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "succeeds offline with a matching edit" "$rc" "0"
+eq  "makes two commits" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
+eq  "leaves a clean tree" "$(git -C "$(ws)" status --porcelain 2>/dev/null)" ""
+eq  "script prints the edit" "$(node "$(ws)/hello.js" 2>/dev/null)" "$STUB_MSG"
+has "saves the commit for verify" "$(cat "$HOME/.taba8-workspace-state" 2>/dev/null)" "commit=$(git -C "$(ws)" rev-parse HEAD 2>/dev/null)"
+results=$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)
+has "writes results" "$results" "first-run (linux workspace): PASS"
+has "records offline commit" "$results" "PASS offline: no network during the edit"
+eq  "uses a local-only git identity" "$(git -C "$(ws)" log -1 --format=%ae 2>/dev/null)" "workspace@tab-a8.invalid"
+
+out=$(printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "refuses an existing workspace" "$rc" "1"
+eq  "keeps the existing commits" "$(git -C "$(ws)" rev-list --count HEAD)" "2"
+
+fresh online
+out=$(printf '\n\n\n\n' | TABA8_OFFLINE_PROBE="file:///etc/hostname" bash "$CHECK" first-run 2>&1); rc=$?
+eq  "fails while still online" "$rc" "1"
+has "says the network is still up" "$out" "still online"
+eq  "makes no offline commit while online" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+fresh mismatch
+out=$(printf '\n%s\n\n\n' "Something else" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "fails when the output doesn't match the edit" "$rc" "1"
+has "explains the mismatch" "$out" "didn't match"
+
+echo "verify"
+fresh verify
+printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run >/dev/null 2>&1
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "passes after first-run" "$rc" "0"
+has "checks the same commit" "$out" "PASS commit:"
+has "checks a clean tree" "$out" "PASS tree: clean"
+has "checks the output" "$out" "PASS output: $STUB_MSG"
+has "appends verify results" "$(cat "$HOME/taba8-issue-3-results.md")" "verify (linux workspace): PASS"
+
+echo "stray" > "$(ws)/stray.txt"
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "fails on a dirty tree" "$rc" "1"
+has "names the dirty tree" "$out" "FAIL tree:"
+rm "$(ws)/stray.txt"
+git -C "$(ws)" commit -q --allow-empty -m extra
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "fails when HEAD moved" "$rc" "1"
+has "names the commit change" "$out" "FAIL commit:"
+
+fresh noverify
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "fails before any first-run" "$rc" "1"
+has "says to run first-run" "$out" "first-run"
+
+echo "fallback"
+fresh fallback
+out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_NODE_MAJOR=99 bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "works without the node requirement" "$rc" "0"
+eq  "commits the notes file" "$(git -C "$(ws)" show HEAD:notes.txt 2>/dev/null)" "$STUB_MSG"
+has "records fallback mode" "$(cat "$HOME/taba8-issue-3-results.md")" "first-run (native Termux fallback): PASS"
+out=$(TABA8_NODE_MAJOR=99 bash "$CHECK" verify 2>&1); rc=$?
+eq  "verifies the fallback workspace" "$rc" "0"
+
+echo "usage"
+out=$(bash "$CHECK" bogus 2>&1); rc=$?
+eq  "rejects unknown commands" "$rc" "2"
+has "prints usage" "$out" "Usage:"
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+(( FAIL == 0 ))

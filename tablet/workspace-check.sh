@@ -76,11 +76,10 @@ check_tools() {
       if got=$(npm --version 2>/dev/null); then pass "npm: $got"
       else flunk "npm: failed to run"; fi
     else flunk "npm: not installed"; fi
-  else
-    if command -v curl >/dev/null 2>&1; then pass "network probe: curl"
-    elif command -v node >/dev/null 2>&1; then pass "network probe: node"
-    else flunk "network probe: need curl or node"; fi
   fi
+  if command -v curl >/dev/null 2>&1; then pass "network probe: curl"
+  elif [[ "$fallback" == fallback ]]; then flunk "network probe: need curl (pkg install curl)"
+  else flunk "network probe: need curl (apt-get install curl)"; fi
   if command -v git >/dev/null 2>&1; then
     if got=$(git --version 2>/dev/null); then pass "git: $(awk '{print $3}' <<< "$got")"
     else flunk "git: failed to run"; fi
@@ -99,23 +98,14 @@ check_tools() {
 # online returns 0 when the probe URL answers, 1 when offline, 2 when the probe fails.
 online() {
   local rc=0
-  if command -v curl >/dev/null 2>&1; then
-    # Any HTTP answer, even an error status, means the network is up.
-    curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null || rc=$?
-    case "$rc" in
-      0) return 0 ;;
-      5|6|7|28) return 1 ;;
-      *) return 2 ;;
-    esac
-  elif command -v node >/dev/null 2>&1; then
-    node -e 'const u=new URL(process.argv[1]);if((u.protocol!=="http:"&&u.protocol!=="https:")||u.username||u.password)process.exit(2);const t=Number(process.argv[2]);if(!(t>0))process.exit(2);fetch(u,{redirect:"manual",signal:AbortSignal.timeout(t*1000)}).then(()=>process.exit(0),()=>process.exit(3))' "$PROBE_URL" "$PROBE_TIMEOUT" 2>/dev/null || rc=$?
-    case "$rc" in
-      0) return 0 ;;
-      3) return 1 ;;
-      *) return 2 ;;
-    esac
-  fi
-  return 2
+  command -v curl >/dev/null 2>&1 || return 2
+  # Any HTTP answer, even an error status, means the network is up.
+  curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    5|6|7|28) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 record_results() {
@@ -130,10 +120,10 @@ record_results() {
 }
 
 first_run() {
-  local fallback="" i msg out rc
+  local fallback="" i msg out rc probe_hint="apt-get install curl"
   case "${1:-}" in
     "") fallback="" ;;
-    --fallback) fallback=fallback ;;
+    --fallback) fallback=fallback; probe_hint="pkg install curl" ;;
     *) usage >&2; exit 2 ;;
   esac
   if (( $# > 1 )); then usage >&2; exit 2; fi
@@ -170,7 +160,7 @@ first_run() {
     rc=0
     online || rc=$?
     if (( rc == 2 )); then
-      flunk "offline: probe failed (check curl or node, probe URL and timeout)"
+      flunk "offline: probe failed (check curl, probe URL and timeout; $probe_hint)"
       record_results first-run
       return 1
     fi
@@ -217,7 +207,7 @@ first_run() {
   rc=0
   online || rc=$?
   if (( rc == 2 )); then
-    flunk "offline: probe failed (check curl or node, probe URL and timeout)"
+    flunk "offline: probe failed (check curl, probe URL and timeout; $probe_hint)"
     record_results first-run
     return 1
   elif (( rc == 0 )); then

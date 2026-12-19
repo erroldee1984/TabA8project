@@ -83,6 +83,31 @@ out=$(printf '\n%s\n\n\n' "Something else" | bash "$CHECK" first-run 2>&1); rc=$
 eq  "fails when the output doesn't match the edit" "$rc" "1"
 has "explains the mismatch" "$out" "didn't match"
 
+fresh same
+out=$(printf '\n%s\n%s\n' "Hello from the Tab A8" "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "asks again when the message equals the starting text" "$rc" "0"
+eq  "still makes the offline commit" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
+
+fresh quote
+out=$(printf '\n%s\n%s\n' "it's here" "$STUB_MSG" | bash "$CHECK" first-run 2>&1); rc=$?
+eq  "asks again when the message has a quote" "$rc" "0"
+has "explains the quote rule" "$out" "without quotes or backslashes"
+
+fresh editor-fail
+printf '#!/usr/bin/env bash\n"%s" "$@"\nexit 1\n' "$TMP/editor" > "$TMP/editor-exit1"; chmod +x "$TMP/editor-exit1"
+out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_EDITOR="$TMP/editor-exit1" bash "$CHECK" first-run 2>&1); rc=$?
+eq  "survives an editor that exits non-zero" "$rc" "0"
+
+fresh back-online
+# Probe goes "online" once the edit has happened: the editor creates the probe file.
+printf '#!/usr/bin/env bash\n"%s" "$@"\necho up > "%s/probe"\n' "$TMP/editor" "$TMP" > "$TMP/editor-net"; chmod +x "$TMP/editor-net"
+rm -f "$TMP/probe"
+out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_EDITOR="$TMP/editor-net" TABA8_OFFLINE_PROBE="file://$TMP/probe" bash "$CHECK" first-run 2>&1); rc=$?
+eq  "fails if the network returns before the commit" "$rc" "1"
+has "says the network came back" "$out" "network came back"
+eq  "makes no commit once back online" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+has "records the failure" "$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)" "first-run (linux workspace): FAIL"
+
 echo "verify"
 fresh verify
 printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run >/dev/null 2>&1
@@ -102,6 +127,13 @@ git -C "$(ws)" commit -q --allow-empty -m extra
 out=$(bash "$CHECK" verify 2>&1); rc=$?
 eq  "fails when HEAD moved" "$rc" "1"
 has "names the commit change" "$out" "FAIL commit:"
+
+fresh badstate
+printf '\n%s\n' "$STUB_MSG" | bash "$CHECK" first-run >/dev/null 2>&1
+printf 'mode=linux\n' > "$HOME/.taba8-workspace-state"
+out=$(bash "$CHECK" verify 2>&1); rc=$?
+eq  "fails cleanly on an incomplete state file" "$rc" "1"
+has "records verify results anyway" "$(cat "$HOME/taba8-issue-3-results.md")" "verify (linux workspace): FAIL"
 
 fresh noverify
 out=$(bash "$CHECK" verify 2>&1); rc=$?

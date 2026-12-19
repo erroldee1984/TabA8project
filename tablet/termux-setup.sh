@@ -59,8 +59,12 @@ native Termux Git and nano:
 
   taba8-check first-run --fallback
 
+The fallback needs Termux's git and nano: pkg install git nano
 Keep the Linux workspace test open in issue #3 until it passes.
 EOF
+  if [[ "$1" == "install the Node 24 guest" ]]; then
+    printf '\nIf the image name was rejected, update proot-distro (pkg upgrade proot-distro)\nand check proot-distro install --help for OCI image support.\n'
+  fi
   exit 1
 }
 
@@ -92,9 +96,10 @@ install_launcher() {
 
 install_all() {
   preflight || { printf '\nFix the preflight failures before installing.\n'; exit 1; }
-  step "update Termux packages" pkg upgrade -y
-  step "install Termux packages" pkg install -y proot-distro git nano curl
+  # The fallback checker goes first so it exists even if pkg fails.
   step "install the fallback checker and webdev launcher" install_launcher
+  step "update Termux packages" pkg upgrade -y -o Dpkg::Options::=--force-confnew
+  step "install Termux packages" pkg install -y proot-distro git nano curl
   step "install the Node 24 guest" install_guest
   step "prepare the guest tools" proot-distro login "$GUEST" -- \
     bash -c 'apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git nano less'
@@ -112,10 +117,23 @@ After restarting the tablet, run `webdev` and then `taba8-check verify`.
 EOF
 }
 
+# bundle_ok FILE: git needs a repository to verify a bundle, so use a throwaway bare one.
+bundle_ok() {
+  local scratch ok=1
+  scratch=$(mktemp -d)
+  git init -q --bare "$scratch" && git -C "$scratch" bundle verify -q "$1" >/dev/null 2>&1 && ok=0
+  rm -rf "$scratch"
+  return "$ok"
+}
+
 backup() {
   local shared="$HOME/storage/shared" dir stamp
   if [[ ! -d "$shared" ]]; then
     printf 'Shared storage is not set up. Run termux-setup-storage, allow access, then try again.\n' >&2
+    exit 1
+  fi
+  if ! guest_installed; then
+    printf 'No %s guest to back up. Run termux-setup.sh install first.\n' "$GUEST" >&2
     exit 1
   fi
   dir="$shared/Documents/taba8-backups"
@@ -124,7 +142,13 @@ backup() {
   printf 'Bundling the workspace repository\n'
   if proot-distro login "$GUEST" --user node -- \
       bash -c 'cd "$HOME/tab-a8-workspace" && git bundle create - --all' > "$dir/tab-a8-workspace-$stamp.bundle"; then
-    printf '  wrote %s\n' "$dir/tab-a8-workspace-$stamp.bundle"
+    # The bundle streams through proot-distro's stdout, so check nothing else got mixed in.
+    if bundle_ok "$dir/tab-a8-workspace-$stamp.bundle"; then
+      printf '  wrote %s\n' "$dir/tab-a8-workspace-$stamp.bundle"
+    else
+      rm -f "$dir/tab-a8-workspace-$stamp.bundle"
+      printf '  the bundle failed verification, so it was removed; the full guest archive below still has the repo\n'
+    fi
   else
     rm -f "$dir/tab-a8-workspace-$stamp.bundle"
     printf '  no workspace repository to bundle yet\n'

@@ -15,6 +15,7 @@ has()  { if [[ "$2" == *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] not in: ${2
 lacks(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] unexpectedly present"; fi; }
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+cd "$TMP" || exit 1  # run outside any git repository, like Termux's home
 STUBS="$TMP/stubs"; mkdir -p "$STUBS"
 
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$STUBS/$1"; chmod +x "$STUBS/$1"; }
@@ -31,7 +32,11 @@ case "$1" in
     if [[ "$*" == *"cat > /usr/local/bin/taba8-check"* ]]; then cat > "$STUB_COPIED"; exit 0; fi
     if [[ "$*" == *"taba8-check tools"* ]]; then [[ "${STUB_FAIL:-}" == tools ]] && { echo "  FAIL node: v20.0.0"; exit 1; }; echo "  PASS node: v24.0.0"; exit 0; fi
     if [[ "$*" == *"apt-get"* ]]; then [[ "${STUB_FAIL:-}" == apt ]] && exit 100; exit 0; fi
-    if [[ "$*" == *"git bundle"* ]]; then echo bundle; exit 0; fi
+    if [[ "$*" == *"git bundle"* ]]; then
+      [[ "${STUB_BUNDLE:-good}" == bad ]] && { echo "proot warning: banner"; exit 0; }
+      r=$(mktemp -d); git -C "$r" init -q; git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+      git -C "$r" bundle create - --all 2>/dev/null; rm -rf "$r"; exit 0
+    fi
     exit 0 ;;
 esac'
 
@@ -100,6 +105,12 @@ STUB_ARCH=x86_64 run inst-pre install
 eq  "runs preflight before installing" "$RC" "1"
 lacks "installs nothing after a failed preflight" "$LOG" "pkg install"
 
+STUB_FAIL=pkg run inst-pkg install
+eq  "fails when pkg fails" "$RC" "1"
+eq  "has installed the fallback checker before pkg" "$([[ -x "$D/usr/bin/taba8-check" ]] && echo yes)" "yes"
+has "names the package step" "$OUT" "Failed step: update Termux packages"
+has "answers config-file prompts automatically" "$LOG" "pkg upgrade -y -o Dpkg::Options::=--force-confnew"
+
 echo "backup"
 run bak-nostorage backup
 eq  "fails without shared storage" "$RC" "1"
@@ -111,10 +122,24 @@ env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" TERMUX_APK_RELEASE=F_DROI
   STUB_LOG="$D/log" STUB_INSTALLED=1 bash "$SETUP" backup > "$D/out" 2>&1; RC=$?
 eq  "backs up with shared storage" "$RC" "0"
 has "archives the guest" "$(cat "$D/log")" "proot-distro backup webdev -o $D/home/storage/shared/Documents/taba8-backups/webdev-"
-count() { shopt -s nullglob; local f=("$@"); echo "${#f[@]}"; }
+shopt -s nullglob
+count() { echo "$#"; }
 eq  "writes the archive" "$(count "$D"/home/storage/shared/Documents/taba8-backups/webdev-*.tar.gz)" "1"
 eq  "writes a git bundle of the workspace" "$(count "$D"/home/storage/shared/Documents/taba8-backups/tab-a8-workspace-*.bundle)" "1"
 has "prints the restore command" "$(cat "$D/out")" "proot-distro restore"
+
+mkdir -p "$TMP/bak2/home/storage/shared"; D="$TMP/bak2"
+env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" TERMUX_APK_RELEASE=F_DROID \
+  STUB_LOG="$D/log" STUB_INSTALLED=1 STUB_BUNDLE=bad bash "$SETUP" backup > "$D/out" 2>&1; RC=$?
+eq  "still archives when the bundle is bad" "$RC" "0"
+eq  "drops a bundle that fails verification" "$(count "$D"/home/storage/shared/Documents/taba8-backups/tab-a8-workspace-*.bundle)" "0"
+has "warns about the bad bundle" "$(cat "$D/out")" "bundle failed verification"
+
+mkdir -p "$TMP/bak3/home/storage/shared"; D="$TMP/bak3"
+env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" TERMUX_APK_RELEASE=F_DROID \
+  STUB_LOG="$D/log" bash "$SETUP" backup > "$D/out" 2>&1; RC=$?
+eq  "fails when no guest is installed" "$RC" "1"
+has "says to run install first" "$(cat "$D/out")" "termux-setup.sh install"
 
 echo "usage"
 run use bogus

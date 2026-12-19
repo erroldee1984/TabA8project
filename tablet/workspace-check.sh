@@ -26,6 +26,7 @@ WORKSPACE="${TABA8_WORKSPACE:-$HOME/tab-a8-workspace}"
 RESULTS="${TABA8_RESULTS:-$HOME/taba8-issue-3-results.md}"
 STATE="${TABA8_STATE:-$HOME/.taba8-workspace-state}"
 TRIES=3
+SEED="Hello from the Tab A8"
 
 export PATH="/usr/local/bin:$PATH"
 
@@ -81,7 +82,8 @@ check_tools() {
 # online succeeds when the probe URL answers.
 online() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null
+    # Any HTTP answer, even an error status, means the network is up.
+    curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null
   else
     node -e "fetch(process.argv[1],{signal:AbortSignal.timeout(${PROBE_TIMEOUT}000)}).then(()=>process.exit(0),()=>process.exit(1))" "$PROBE_URL" 2>/dev/null
   fi
@@ -120,9 +122,9 @@ first_run() {
   git config user.name "Tab A8 workspace"
   git config user.email "workspace@tab-a8.invalid"
   if [[ "$fallback" == fallback ]]; then
-    printf 'Hello from the Tab A8\n' > "$FILE"
+    printf '%s\n' "$SEED" > "$FILE"
   else
-    printf "console.log('Hello from the Tab A8')\n" > "$FILE"
+    printf "console.log('%s')\n" "$SEED" > "$FILE"
   fi
   git add "$FILE"
   git commit -q -m "Add $FILE"
@@ -141,15 +143,24 @@ first_run() {
   fi
   pass "offline: no network during the edit"
 
-  ask "Type the message you'll put in $FILE:"
-  msg=$(cat "$ANSWER")
+  for (( i = 1; i <= TRIES; i++ )); do
+    ask "Type the new message you'll put in $FILE (without quotes or backslashes):"
+    msg=$(cat "$ANSWER")
+    if [[ -n "$msg" && "$msg" != "$SEED" && "$msg" != *"'"* && "$msg" != *\\* ]]; then break; fi
+    printf '  Use a message that differs from [%s], without quotes or backslashes.\n' "$SEED"
+  done
+  if (( i > TRIES )); then
+    flunk "edit: no usable message entered"
+    record_results first-run
+    return 1
+  fi
   for (( i = 1; i <= TRIES; i++ )); do
     if [[ "$fallback" == fallback ]]; then
       printf 'Opening %s. Replace its line with your message, then save and exit.\n' "$FILE"
     else
       printf "Opening %s. Replace the text between the quotes with your message, then save and exit.\n" "$FILE"
     fi
-    "$EDITOR_CMD" "$FILE"
+    "$EDITOR_CMD" "$FILE" || true
     out=$("${RUN[@]}" 2>&1 || true)
     [[ "$out" == "$msg" ]] && break
     printf '  The output was [%s], which didn'"'"'t match [%s].\n' "$out" "$msg"
@@ -162,6 +173,11 @@ first_run() {
   fi
   pass "output: $out"
 
+  if online; then
+    flunk "offline: network came back before the commit"
+    record_results first-run
+    return 1
+  fi
   git commit -q -am "Edit $FILE offline on the tablet"
   if [[ -z "$(git status --porcelain)" ]]; then pass "commit: $(git rev-parse --short HEAD), tree clean"
   else flunk "commit: tree not clean after committing"; fi
@@ -172,7 +188,7 @@ first_run() {
   (( ! FAILED ))
 }
 
-state_get() { grep "^$1=" "$STATE" | tail -n1 | cut -d= -f2-; }
+state_get() { grep "^$1=" "$STATE" 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
 
 verify() {
   local want got

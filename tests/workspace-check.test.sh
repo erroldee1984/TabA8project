@@ -105,10 +105,11 @@ out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_EDITOR="$TMP/editor-exit1" bash "$CHEC
 eq  "survives an editor that exits non-zero" "$rc" "0"
 
 fresh back-online
-# Probe goes "online" once the edit has happened: the editor creates the probe file.
+BACKBIN="$TMP/backonline-bin"; mkdir -p "$BACKBIN"
+printf '#!/bin/sh\n[ -f "%s/probe" ] && exit 0\nexit 7\n' "$TMP" > "$BACKBIN/curl"; chmod +x "$BACKBIN/curl"
 printf '#!/usr/bin/env bash\n"%s" "$@"\necho up > "%s/probe"\n' "$TMP/editor" "$TMP" > "$TMP/editor-net"; chmod +x "$TMP/editor-net"
 rm -f "$TMP/probe"
-out=$(printf '\n%s\n' "$STUB_MSG" | TABA8_EDITOR="$TMP/editor-net" TABA8_OFFLINE_PROBE="file://$TMP/probe" bash "$CHECK" first-run 2>&1); rc=$?
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$BACKBIN:$PATH" TABA8_EDITOR="$TMP/editor-net" bash "$CHECK" first-run 2>&1); rc=$?
 eq  "fails if the network returns before the commit" "$rc" "1"
 has "says the network came back" "$out" "network came back"
 eq  "makes no commit once back online" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
@@ -187,29 +188,85 @@ mk_noprobe_bin() {
 }
 
 NOPROBE="$TMP/noprobe"; mk_noprobe_bin "$NOPROBE"
-fresh fallback-noprobe
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NOPROBE" bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "fails without curl or node in fallback" "$rc" "1"
-has "names the missing probe tool" "$out" "FAIL network probe: need curl or node"
-has "records missing probe failure" "$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)" "first-run (native Termux fallback): FAIL"
+if [[ ! -x /usr/local/bin/curl && ! -x /usr/local/bin/node ]]; then
+  fresh fallback-noprobe
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NOPROBE" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails without curl or node in fallback" "$rc" "1"
+  has "names the missing probe tool" "$out" "FAIL network probe: need curl or node"
+  has "records missing probe failure" "$(cat "$HOME/taba8-issue-3-results.md" 2>/dev/null)" "first-run (native Termux fallback): FAIL"
+else
+  printf '  skip fallback-noprobe (/usr/local/bin provides curl or node)\n'
+fi
 
 fresh fallback-brokencurl
 BROKEN="$TMP/brokencurl"; mk_noprobe_bin "$BROKEN"
 printf '#!/bin/sh\nexit 127\n' > "$BROKEN/curl"; chmod +x "$BROKEN/curl"
 out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$BROKEN" bash "$CHECK" first-run --fallback 2>&1); rc=$?
 eq  "fails when curl cannot execute and node is absent" "$rc" "1"
-has "reports missing working probe tool" "$out" "FAIL offline: need working curl or node"
+has "reports probe failure for broken curl" "$out" "FAIL offline: probe failed"
 eq  "makes no offline commit with broken probe" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+for code in 1 3 4 43; do
+  fresh "fallback-curl-err-$code"
+  CURLERR="$TMP/curlerr-$code"; mk_noprobe_bin "$CURLERR"
+  printf '#!/bin/sh\nexit %s\n' "$code" > "$CURLERR/curl"; chmod +x "$CURLERR/curl"
+  out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$CURLERR" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+  eq  "fails when curl exits $code" "$rc" "1"
+  has "reports probe failure for curl exit $code" "$out" "FAIL offline: probe failed"
+  eq  "makes no commit when curl exits $code" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+done
+
+fresh fallback-realcurl-badurl
+CURLREAL="$TMP/curlreal"; mk_noprobe_bin "$CURLREAL"
+ln -sf "$(command -v curl)" "$CURLREAL/curl"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$CURLREAL" TABA8_OFFLINE_PROBE="http://[::1" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails when real curl rejects a malformed URL" "$rc" "1"
+has "reports probe failure for malformed curl URL" "$out" "FAIL offline: probe failed"
+eq  "makes no commit for malformed curl URL" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+fresh fallback-curl-offline
+CURLOFF="$TMP/curloff"; mk_noprobe_bin "$CURLOFF"
+printf '#!/bin/sh\nexit 7\n' > "$CURLOFF/curl"; chmod +x "$CURLOFF/curl"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$CURLOFF" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "treats curl exit 7 as offline" "$rc" "0"
+eq  "commits when curl reports network unreachable" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
+
+fresh fallback-node-err
+NODEERR="$TMP/nodeerr"; mk_noprobe_bin "$NODEERR"
+printf '#!/bin/sh\nexit 1\n' > "$NODEERR/node"; chmod +x "$NODEERR/node"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEERR" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails when node probe exits 1" "$rc" "1"
+has "reports probe failure for node exit 1" "$out" "FAIL offline: probe failed"
+eq  "makes no commit when node probe exits 1" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+NODEBIN="$TMP/nodebin"; mk_noprobe_bin "$NODEBIN"
+ln -sf "$(command -v node)" "$NODEBIN/node"
+fresh fallback-node-badtimeout
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_PROBE_TIMEOUT=abc bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails when node probe timeout is non-numeric" "$rc" "1"
+has "reports probe failure for bad node timeout" "$out" "FAIL offline: probe failed"
+eq  "makes no commit for bad node timeout" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+fresh fallback-node-badurl
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" TABA8_OFFLINE_PROBE="file:///etc/hostname" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails when node probe URL scheme is unsupported" "$rc" "1"
+has "reports probe failure for unsupported node URL" "$out" "FAIL offline: probe failed"
+eq  "makes no commit for unsupported node URL" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+
+fresh fallback-node-offline
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$NODEBIN" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "treats real node fetch rejection as offline" "$rc" "0"
+eq  "commits when node probe reports offline" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "2"
 
 fresh fallback-lostcurl
 LOST="$TMP/lostcurl"; mk_noprobe_bin "$LOST"
 printf '#!/bin/sh\nexit 7\n' > "$LOST/curl"; chmod +x "$LOST/curl"
-printf '#!/bin/sh\nprintf "%%s\\n" "$STUB_MSG" > "$1"\nrm -f "%s/curl"\n' "$LOST" > "$TMP/editor-drop-curl"
-chmod +x "$TMP/editor-drop-curl"
-out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$LOST" TABA8_EDITOR="$TMP/editor-drop-curl" bash "$CHECK" first-run --fallback 2>&1); rc=$?
-eq  "fails if the probe tool vanishes before commit" "$rc" "1"
-has "reports missing probe before commit" "$out" "FAIL offline: need working curl or node"
-eq  "makes no commit after probe vanishes" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
+printf '#!/bin/sh\nprintf "%%s\\n" "$STUB_MSG" > "$1"\nprintf "#!/bin/sh\\nexit 127\\n" > "%s/curl"\nchmod +x "%s/curl"\n' "$LOST" "$LOST" > "$TMP/editor-break-curl"
+chmod +x "$TMP/editor-break-curl"
+out=$(printf '\n%s\n' "$STUB_MSG" | PATH="$LOST" TABA8_EDITOR="$TMP/editor-break-curl" bash "$CHECK" first-run --fallback 2>&1); rc=$?
+eq  "fails if the probe breaks before commit" "$rc" "1"
+has "reports probe failure before commit" "$out" "FAIL offline: probe failed"
+eq  "makes no commit after probe breaks" "$(git -C "$(ws)" rev-list --count HEAD 2>/dev/null)" "1"
 
 echo "usage"
 out=$(bash "$CHECK" bogus 2>&1); rc=$?

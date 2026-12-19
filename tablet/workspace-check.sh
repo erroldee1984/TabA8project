@@ -28,7 +28,10 @@ STATE="${TABA8_STATE:-$HOME/.taba8-workspace-state}"
 TRIES=3
 SEED="Hello from the Tab A8"
 
-export PATH="/usr/local/bin:$PATH"
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="${PATH:+$PATH:}/usr/local/bin" ;;
+esac
 
 FAILED=0
 LINES=()
@@ -93,19 +96,26 @@ check_tools() {
   esac
 }
 
-# online returns 0 when the probe URL answers, 2 when no probe tool runs.
+# online returns 0 when the probe URL answers, 1 when offline, 2 when the probe fails.
 online() {
   local rc=0
   if command -v curl >/dev/null 2>&1; then
     # Any HTTP answer, even an error status, means the network is up.
     curl -sS --max-time "$PROBE_TIMEOUT" -o /dev/null "$PROBE_URL" 2>/dev/null || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      5|6|7|18|28|35|52|55|56|97) return 1 ;;
+      *) return 2 ;;
+    esac
   elif command -v node >/dev/null 2>&1; then
-    node -e "fetch(process.argv[1],{signal:AbortSignal.timeout(${PROBE_TIMEOUT}000)}).then(()=>process.exit(0),()=>process.exit(1))" "$PROBE_URL" 2>/dev/null || rc=$?
-  else
-    return 2
+    node -e 'const u=new URL(process.argv[1]);if(u.protocol!=="http:"&&u.protocol!=="https:")process.exit(2);const t=Number(process.argv[2]);if(!(t>0))process.exit(2);fetch(u,{signal:AbortSignal.timeout(t*1000)}).then(()=>process.exit(0),()=>process.exit(3))' "$PROBE_URL" "$PROBE_TIMEOUT" 2>/dev/null || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      3) return 1 ;;
+      *) return 2 ;;
+    esac
   fi
-  if (( rc == 126 || rc == 127 )); then return 2; fi
-  return "$rc"
+  return 2
 }
 
 record_results() {
@@ -160,7 +170,7 @@ first_run() {
     rc=0
     online || rc=$?
     if (( rc == 2 )); then
-      flunk "offline: need working curl or node to check the network"
+      flunk "offline: probe failed (check curl or node, probe URL and timeout)"
       record_results first-run
       return 1
     fi
@@ -207,7 +217,7 @@ first_run() {
   rc=0
   online || rc=$?
   if (( rc == 2 )); then
-    flunk "offline: need working curl or node to check the network"
+    flunk "offline: probe failed (check curl or node, probe URL and timeout)"
     record_results first-run
     return 1
   elif (( rc == 0 )); then

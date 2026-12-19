@@ -1,0 +1,3 @@
+# no-mistakes repository config
+# This repository has no CI workflows; treat a PR with no checks as green.
+no_ci: true

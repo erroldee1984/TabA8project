@@ -15,9 +15,9 @@ TABLET_MODEL="SM-X200"
 redact() {
   printf '%s' "$1" | sed -E \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \
-    -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?([^0-9.]|$)/\1[redacted-ip]\4/g' \
-    -e 's/(^|[^A-Za-z0-9])R[0-9][A-Z0-9]{9}([^A-Za-z0-9]|$)/\1[redacted-serial]\2/g' \
-    -e 's/(^|[^A-Za-z0-9])[A-Z0-9]{3,}(-[A-Z0-9]{3,})+([^A-Za-z0-9]|$)/\1[redacted-code]\3/g' \
+    -e ':i' -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?([^0-9.]|$)/\1[redacted-ip]\4/g' -e 'ti' \
+    -e ':s' -e 's/(^|[^A-Za-z0-9])R[0-9][A-Z0-9]{9}([^A-Za-z0-9]|$)/\1[redacted-serial]\2/g' -e 'ts' \
+    -e ':h' -e 's/(^|[^A-Za-z0-9])[A-Z0-9]{3,}(-[A-Z0-9]{3,})+([^A-Za-z0-9]|$)/\1[redacted-code]\3/g' -e 'th' \
     -e ':c' -e 's/(^|[^A-Za-z0-9.])[0-9]{6,}([^A-Za-z0-9.]|$)/\1[redacted-code]\2/g' -e 'tc'
 }
 
@@ -124,9 +124,12 @@ notes_get() {
 # lock_down_reasons prints one line per reason the lock-down criterion fails,
 # judged from the saved notes. No output means it passes.
 lock_down_reasons() {
-  local t
+  local t oem
   [[ "$(notes_get lock_confirmed)" == yes ]] || echo "screen lock, auto-lock or notification privacy not confirmed"
-  [[ "$(notes_get oem_unlocking)" == on ]] && echo "OEM unlocking is on"
+  oem=$(notes_get oem_unlocking)
+  oem="${oem#"${oem%%[![:space:]]*}"}"
+  oem="${oem%"${oem##*[![:space:]]}"}"
+  [[ "${oem,,}" == on || "${oem,,}" == yes ]] && echo "OEM unlocking is on"
   [[ "$(notes_get bootloader_locked)" == no ]] && echo "bootloader is unlocked"
   if [[ "$(notes_get usb_debugging_after)" != off || "$(notes_get wireless_debugging)" == on ]]; then
     echo "debugging still on"

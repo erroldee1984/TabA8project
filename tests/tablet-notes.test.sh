@@ -21,16 +21,22 @@ export FAKE_ADB_LOG="$TMP/adb.log"
 echo "redact"
 eq  "masks email addresses" "$(redact 'signed in as someone.name+dev@gmail.com ok')" 'signed in as [redacted-email] ok'
 eq  "masks IPv4 addresses with ports" "$(redact 'host 192.168.5.14:32865 up')" 'host [redacted-ip] up'
+eq  "masks adjacent IPv4 addresses with ports" "$(redact '192.168.5.14:32865 192.168.5.15:32865')" '[redacted-ip] [redacted-ip]'
 eq  "masks 6+ digit codes" "$(redact 'pairing code 482913 and 12345678')" 'pairing code [redacted-code] and [redacted-code]'
+eq  "masks adjacent 6+ digit codes" "$(redact '482913 12345678')" '[redacted-code] [redacted-code]'
 eq  "keeps version numbers and dates" "$(redact 'Chrome 143.0.7499.40 patch 2025-08-01')" 'Chrome 143.0.7499.40 patch 2025-08-01'
 eq  "keeps the build number" "$(redact 'UP1A.231005.007.X200XXS6DYG6')" 'UP1A.231005.007.X200XXS6DYG6'
 eq  "masks hyphenated sign-in codes" "$(redact 'device code ABCD-EFGH and WX7-K9P-Q2M')" 'device code [redacted-code] and [redacted-code]'
+eq  "masks adjacent hyphenated sign-in codes" "$(redact 'ABCD-EFGH IJKL-MNOP')" '[redacted-code] [redacted-code]'
 eq  "keeps dates and version suffixes" "$(redact '2025-08-01 48.9.21-31')" '2025-08-01 48.9.21-31'
 eq  "masks a Samsung-style serial" "$(redact 'serial R9TW30ABCDE')" 'serial [redacted-serial]'
+eq  "masks adjacent Samsung-style serials" "$(redact 'R9TW30ABCDE R9TW30ABCDF')" '[redacted-serial] [redacted-serial]'
 
 echo "find_tablet"
 FAKE_ADB_DEVICES="192.168.5.14:32865:SM-A066B R52TABLET01:SM-X200" find_tablet > "$TMP/serial"; rc=$?
 eq  "picks the SM-X200 among other devices" "$(cat "$TMP/serial"):$rc" "R52TABLET01:0"
+FAKE_ADB_DEVICES="192.168.5.14:32865:SM-A066B 192.168.1.9:40001:SM-X200" find_tablet > "$TMP/serial"; rc=$?
+eq  "picks a wireless IP:port SM-X200" "$(cat "$TMP/serial"):$rc" "192.168.1.9:40001:0"
 FAKE_ADB_DEVICES="192.168.5.14:32865:SM-A066B" find_tablet >/dev/null 2>&1; rc=$?
 eq  "returns 1 when no SM-X200 is attached" "$rc" "1"
 FAKE_ADB_DEVICES="AAA1:SM-X200 BBB2:SM-X200" find_tablet >/dev/null 2>&1; rc=$?
@@ -65,9 +71,9 @@ else
 fi
 
 : > "$FAKE_ADB_LOG"
-FAKE_ADB_DEVICES="192.168.5.14:32865:SM-A066B" tablet_facts 192.168.5.14 >/dev/null 2>&1; rc=$?
+FAKE_ADB_DEVICES="192.168.5.14:32865:SM-A066B" tablet_facts 192.168.5.14:32865 >/dev/null 2>&1; rc=$?
 eq  "refuses a device that is not an SM-X200" "$rc" "1"
-eq  "asks the refused device only for its model" "$(cat "$FAKE_ADB_LOG")" "-s 192.168.5.14 shell getprop ro.product.model"
+eq  "asks the refused device only for its model" "$(cat "$FAKE_ADB_LOG")" "-s 192.168.5.14:32865 shell getprop ro.product.model"
 
 echo "notes"
 export NOTES_STATE="$TMP/state"
@@ -91,6 +97,12 @@ notes_set lock_after_s 5; notes_set wireless_debugging on
 has "flags wireless debugging left on" "$(lock_down_reasons)" "debugging still on"
 notes_set wireless_debugging off; notes_set oem_unlocking on
 has "flags OEM unlocking" "$(lock_down_reasons)" "OEM unlocking is on"
+notes_set oem_unlocking ON
+has "flags uppercase OEM unlocking" "$(lock_down_reasons)" "OEM unlocking is on"
+notes_set oem_unlocking " On "
+has "flags padded mixed-case OEM unlocking" "$(lock_down_reasons)" "OEM unlocking is on"
+notes_set oem_unlocking yes
+has "flags yes for OEM unlocking" "$(lock_down_reasons)" "OEM unlocking is on"
 notes_set oem_unlocking off; notes_set usb_debugging_after ""
 has "flags unconfirmed debugging" "$(lock_down_reasons)" "debugging still on"
 

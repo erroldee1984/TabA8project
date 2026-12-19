@@ -66,6 +66,7 @@ has "marks updates as failed" "$md" "- [ ] Updates applied (Samsung, Google Play
 has "flags debugging still on" "$md" "debugging still on"
 has "fails updates when old apps were restored" "$md" "old apps were restored"
 has "records the auto-lock delay" "$md" "| Auto-lock delay (seconds) | 5 |"
+has "prints auto-lock delay in Stage 4 summary" "$(cat "$TMP/adb.out")" "lock_after_s = 5"
 last_devices=$(grep -n '^devices$' "$TMP/adb.adb.log" | tail -n1 | cut -d: -f1)
 disconnect=$(grep -n '^disconnect ' "$TMP/adb.adb.log" | cut -d: -f1)
 if [[ -n "$disconnect" && -n "$last_devices" ]] && (( last_devices < disconnect )); then
@@ -77,12 +78,53 @@ has "records the browser reason" "$md" "Play listing incompatible"
 has "is not passing" "$md" "**Result:** not yet passing"
 lacks "keeps the tablet serial out" "$md" "R52TABLET01"
 lacks "keeps addresses out" "$md" "192.168."
-if grep -vq 'shell getprop ro.product.model$' < <(grep -E '^-s 192\.168\.5\.14 ' "$TMP/adb.adb.log"); then
-  fail "asks the phone only for its model" "$(grep -E '^-s 192' "$TMP/adb.adb.log")"
-else
+if phone_lines=$(grep -E '^-s 192\.168\.5\.14:32865 ' "$TMP/adb.adb.log") && ! grep -vq 'shell getprop ro.product.model$' <<< "$phone_lines"; then
   ok "asks the phone only for its model"
+else
+  fail "asks the phone only for its model" "$(grep -E '^-s 192' "$TMP/adb.adb.log" || true)"
 fi
 if grep -qE '^disconnect$' "$TMP/adb.adb.log"; then fail "never disconnects every device"; else ok "never disconnects every device"; fi
+
+echo "wireless ADB missed in Stage 4, manual fallback, forced failures preserve notes"
+DEVICES="192.168.5.14:32865:SM-A066B" run adb_miss \
+  "" "" n \
+  "" n "Google Play system update failed" \
+  y \
+  y "192.168.1.9:40000" "192.168.1.9:40001" "14" "2025-08-01" "UP1A.231005.007.X200XXS6DYG6" "ON" "" \
+  n "" \
+  "" n "sign-in page returned 500" \
+  n y \
+  y \
+  n
+rc=$?
+if (( rc == 0 )); then ok "adb_miss exits 0"; else fail "adb_miss exits 0" "rc=$rc; $(tail -5 "$TMP/adb_miss.out")"; fi
+md=$(cat "$TMP/adb_miss.md" 2>/dev/null)
+has "preserves Stage 2 failure note with forced reason" "$md" "Google Play system update failed; old apps were restored"
+has "flags uppercase OEM unlocking" "$md" "OEM unlocking is on"
+has "asks manually for debugging when no SM-X200 was seen" "$md" "| USB debugging after the test | on |"
+has "flags debugging still on on manual fallback" "$md" "debugging still on"
+has "preserves Stage 6 failure note with missing client reason" "$md" "sign-in page returned 500; client used was not recorded"
+lacks "does not print empty tablet summary on failure" "$(cat "$TMP/adb_miss.out")" "Read from the tablet:"
+if grep -qx 'disconnect 192.168.1.9:40001' "$TMP/adb_miss.adb.log"; then ok "still disconnects entered address"; else fail "still disconnects entered address" "$(cat "$TMP/adb_miss.adb.log")"; fi
+if grep -qE '^disconnect$' "$TMP/adb_miss.adb.log"; then fail "never disconnects every device on fallback"; else ok "never disconnects every device on fallback"; fi
+
+echo "wireless SM-X200 still answering in Stage 5"
+DEVICES="192.168.5.14:32865:SM-A066B 192.168.1.9:40001:SM-X200" run adb_wireless \
+  "" "" y \
+  "2026-11-01" y \
+  y \
+  y "192.168.1.9:40000" "192.168.1.9:40001" "" \
+  "" "" \
+  "app" y \
+  n y \
+  y \
+  n
+rc=$?
+if (( rc == 0 )); then ok "adb_wireless exits 0"; else fail "adb_wireless exits 0" "rc=$rc; $(tail -5 "$TMP/adb_wireless.out")"; fi
+md=$(cat "$TMP/adb_wireless.md" 2>/dev/null)
+has "marks wireless debugging on when wireless SM-X200 answers" "$md" "| Wireless debugging | on |"
+has "flags debugging still on for wireless SM-X200" "$md" "debugging still on"
+lacks "leaves unverified USB debugging unrecorded" "$md" "| USB debugging after the test | on |"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

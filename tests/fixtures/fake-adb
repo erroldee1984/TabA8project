@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fake adb for tests. Devices come from FAKE_ADB_DEVICES ("serial:model ...").
-# Each device's properties come from FAKE_ADB_PROPS_<sanitized serial> files.
+# Each device's properties come from ${FAKE_ADB_DIR}/${model}.props files.
 # Every invocation is appended to FAKE_ADB_LOG so tests can assert it stayed read-only.
 set -euo pipefail
 printf '%s\n' "$*" >> "${FAKE_ADB_LOG:-/dev/null}"
@@ -11,7 +11,7 @@ if [[ "${1:-}" == "-s" ]]; then serial="$2"; shift 2; fi
 case "${1:-}" in
   devices)
     printf 'List of devices attached\n'
-    for d in ${FAKE_ADB_DEVICES:-}; do printf '%s\tdevice\n' "${d%%:*}"; done
+    for d in ${FAKE_ADB_DEVICES:-}; do printf '%s\tdevice\n' "${d%:*}"; done
     printf '\n'
     ;;
   shell)
@@ -21,7 +21,7 @@ case "${1:-}" in
     cmd="$*"
     model=""
     for d in ${FAKE_ADB_DEVICES:-}; do
-      [[ "${d%%:*}" == "$serial" ]] && model="${d#*:}"
+      [[ "${d%:*}" == "$serial" ]] && model="${d##*:}"
     done
     [[ -n "$model" ]] || { echo "error: device '$serial' not found" >&2; exit 1; }
     props="${FAKE_ADB_DIR}/${model}.props"

@@ -196,7 +196,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/tablet-notes.sh
 source "$REPO_ROOT/scripts/lib/tablet-notes.sh"
 NOTES_FILE="${NOTES_FILE:-$REPO_ROOT/docs/test-notes/issue-1.md}"
-ADB_USED=0
+ADB_SEEN=0
 
 # verdict KEY "question" records pass, or fail plus the reason given.
 verdict() {
@@ -213,17 +213,18 @@ verdict() {
   return 0
 }
 
-# record KEY "prompt" asks a visible question, keeping the saved answer on Enter.
+_fail_note() {
+  local key="$1" msg="$2" prev
+  prev=$(notes_get "${key}_note")
+  notes_set "$key" fail
+  notes_set "${key}_note" "${prev:+$prev; }$msg"
+}
+
+# record KEY "prompt" asks a visible question and saves a non-empty answer.
 record() {
-  local key="$1" current input
-  current=$(notes_get "$key")
-  if [[ -n "$current" ]]; then
-    printf '  %s%s%s %s[Enter keeps: %s]%s ' "$BOLD" "$2" "$RESET" "$DIM" "$current" "$RESET"
-  else
-    printf '  %s%s%s ' "$BOLD" "$2" "$RESET"
-  fi
+  local key="$1" input=""
+  printf '  %s%s%s ' "$BOLD" "$2" "$RESET"
   read -r input || true
-  [[ -z "$input" ]] && input="$current"
   [[ -n "$input" ]] && notes_set "$key" "$input"
   return 0
 }
@@ -257,8 +258,7 @@ record play_system_update "Google Play system update date shown (e.g. 2026-11-01
 note "The Android security patch date is recorded separately in stage 4."
 verdict crit_updates "Is everything installed and up to date?"
 if [[ "$(notes_get apps_restored)" == yes ]]; then
-  notes_set crit_updates fail
-  notes_set crit_updates_note "old apps were restored; reset and set up again without restoring"
+  _fail_note crit_updates "old apps were restored; reset and set up again without restoring"
 fi
 
 stage "Lock screen and privacy"
@@ -277,7 +277,6 @@ stage "Read tablet facts (optional, read-only)"
 say "ADB can read the patch date, build, bootloader and lock-screen settings so you don't have to copy them."
 note "Nothing gets changed. You'll turn debugging off again in the next stage."
 if confirm "Read them over wireless debugging now?"; then
-  ADB_USED=1
   step "Settings → About tablet → Software information → tap Build number 7 times."
   step "Settings → Developer options → Wireless debugging: on, then 'Pair device with pairing code'."
   step "Keep the tablet and this PC on the same Wi-Fi network."
@@ -292,16 +291,17 @@ if confirm "Read them over wireless debugging now?"; then
   rc=0; serial=$(find_tablet) || rc=$?
   case "$rc" in
     0)
+      ADB_SEEN=1
       if facts=$(tablet_facts "$serial"); then
         while IFS='=' read -r k v; do notes_set "$k" "$v"; done <<< "$facts"
         notes_set adb_checked yes
+        say "Read from the tablet:"
+        for k in android security_patch build bootloader_locked oem_unlocking screen_timeout_s lock_after_s lockscreen_private_content; do
+          note "  $k = $(notes_get "$k")"
+        done
       else
         warn "Couldn't read the tablet, so enter the details by hand."
       fi
-      say "Read from the tablet:"
-      for k in android security_patch build bootloader_locked oem_unlocking screen_timeout_s lockscreen_private_content; do
-        note "  $k = $(notes_get "$k")"
-      done
       ;;
     1) warn "No SM-X200 is attached. Other devices were left alone." ;;
     2) warn "More than one SM-X200 is attached, so nothing was read." ;;
@@ -324,20 +324,24 @@ step "Settings → Developer options → Wireless debugging: off."
 step "Settings → Developer options → USB debugging: off."
 step "Settings → Developer options → Revoke USB debugging authorisations."
 step "Confirm OEM unlocking is still off."
-if (( ADB_USED )); then
+if (( ADB_SEEN )); then
   pause "Press Enter once debugging is off, and I'll check the tablet no longer answers."
   # Check before disconnecting: a disconnected tablet never answers, even with debugging on.
-  rc=0; find_tablet >/dev/null 2>&1 || rc=$?
+  rc=0; serial=$(find_tablet 2>/dev/null) || rc=$?
   case "$rc" in
     0) warn "The tablet still answers over ADB, so debugging is still on."
-       notes_set usb_debugging_after on ;;
+       if [[ "$serial" == *:* ]]; then
+         notes_set wireless_debugging on
+       else
+         notes_set usb_debugging_after on
+       fi ;;
     1) notes_set usb_debugging_after off
        notes_set wireless_debugging off ;;
-    *) ADB_USED=0 ;;
+    *) ADB_SEEN=0 ;;
   esac
-  [[ -n "${connect_addr:-}" ]] && { "$ADB" disconnect "$connect_addr" >/dev/null 2>&1 || true; }
 fi
-if (( ! ADB_USED )); then
+[[ -n "${connect_addr:-}" ]] && { "$ADB" disconnect "$connect_addr" >/dev/null 2>&1 || true; }
+if (( ! ADB_SEEN )); then
   if confirm "Are USB and wireless debugging both off?"; then
     notes_set usb_debugging_after off
     notes_set wireless_debugging off
@@ -364,14 +368,18 @@ step "Open T3 Code and go as far as the sign-in screen. You don't need to sign i
 step "If Play says the app isn't compatible, open https://app.t3.codes in Chrome instead."
 record t3_client "Which client reached sign-in? (app / browser):"
 client=$(notes_get t3_client)
-if [[ "${client,,}" == browser* ]]; then
+client="${client#"${client%%[![:space:]]*}"}"
+client="${client%"${client##*[![:space:]]}"}"
+client="${client,,}"
+if [[ "$client" == browser* ]]; then
   record t3_reason "Why the browser? (e.g. Play listing incompatible):"
 fi
 note "Don't paste pairing links, device codes or your email here."
 verdict crit_t3 "Did T3 Code open and reach its sign-in screen?"
-if [[ "${client,,}" == browser* && -z "$(notes_get t3_reason)" ]]; then
-  notes_set crit_t3 fail
-  notes_set crit_t3_note "browser client used without recording why"
+if [[ -z "$client" ]]; then
+  _fail_note crit_t3 "client used was not recorded"
+elif [[ "$client" == browser* && -z "$(notes_get t3_reason)" ]]; then
+  _fail_note crit_t3 "browser client used without recording why"
 fi
 
 stage "Touch and keyboard"

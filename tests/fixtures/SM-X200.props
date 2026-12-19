@@ -1,0 +1,14 @@
+getprop ro.build.version.release	14
+getprop ro.build.version.security_patch	2025-08-01
+getprop ro.build.display.id	UP1A.231005.007.X200XXS6DYG6
+getprop ro.boot.verifiedbootstate	green
+getprop ro.boot.flash.locked	1
+getprop sys.oem_unlock_allowed	0
+settings get global adb_wifi_enabled	0
+settings get system screen_off_timeout	30000
+settings get secure lock_screen_show_notifications	1
+settings get secure lock_screen_allow_private_notifications	0
+dumpsys package com.android.chrome | grep -m1 versionName=	    versionName=143.0.7499.40
+dumpsys package com.google.android.webview | grep -m1 versionName=	    versionName=143.0.7499.40
+dumpsys package com.android.vending | grep -m1 versionName=	    versionName=48.9.21-31 [0] [PR] 812345678
+settings get secure lock_screen_lock_after_timeout	5000

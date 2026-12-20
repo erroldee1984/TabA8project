@@ -11,7 +11,6 @@ ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [[ -n "${2:-}" ]] && printf '       %s\n' "$2"; }
 eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else fail "$1" "expected [$3] got [$2]"; fi; }
 has()  { if [[ "$2" == *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] not in output"; fi; }
-lacks(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] leaked into output"; fi; }
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
@@ -52,7 +51,8 @@ cleanup_notes_set date "2026-12-21"
 cleanup_notes_set model "SM-X200"
 cleanup_notes_set projects_used "TabA8project + tab-a8-check"
 cleanup_notes_set network_used "home Wi-Fi"
-cleanup_notes_set screen_layout "full-screen Recents switching"
+cleanup_notes_set screen_layout "full-screen | split"
+cleanup_notes_set remains_enabled "Android, One UI, Play, WebView, keyboard and updates"
 cleanup_notes_set before_t3_reopen "2.1s (runs: 2.4, 1.9, 2.1)"
 cleanup_notes_set after_t3_reopen "1.7s (runs: 1.9, 1.6, 1.7)"
 cleanup_notes_set before_t3_switches "2 reloads in 5 switches"
@@ -75,6 +75,8 @@ done
 md=$(render_cleanup_notes)
 has "has issue #5 title" "$md" "# Issue #5 test notes: Measure and reverse One UI cleanup"
 has "links to issue #5" "$md" "https://github.com/erroldee1984/TabA8project/issues/5"
+has "escapes pipe in test conditions table" "$md" "| Screen layout | full-screen / split |"
+has "reports what remains enabled" "$md" "| What remains enabled | Android, One UI, Play, WebView, keyboard and updates |"
 has "shows comparable before/after T3 reopen" "$md" "| Time to reopen T3 and interact | 2.1s (runs: 2.4, 1.9, 2.1) | 1.7s (runs: 1.9, 1.6, 1.7) |"
 has "shows comparable before/after local save" "$md" "| Save a local change and reload | 1.8s (runs: 2.1, 1.6, 1.8) | 1.5s (runs: 1.6, 1.4, 1.5) |"
 has "lists app change and undo step" "$md" "| Samsung Free | disabled | enabled | Settings -> Apps -> Samsung Free -> Enable | kept |"

@@ -83,24 +83,14 @@ cleanup_notes_reset() {
   rm -f "$NOTES_STATE" "$(_changes_file)"
 }
 
-# cleanup_notes_set KEY VALUE stores a redacted, single-line value in $NOTES_STATE.
+# cleanup_notes_set KEY VALUE delegates to remote_notes_set (redacted, single-line).
 cleanup_notes_set() {
-  local key="$1" value tmp
-  value=$(redact_cleanup "${2//$'\n'/ / }")
-  mkdir -p "$(dirname "$NOTES_STATE")"
-  touch "$NOTES_STATE"
-  tmp=$(mktemp)
-  grep -v "^${key}=" "$NOTES_STATE" > "$tmp" || true
-  printf '%s=%s\n' "$key" "$value" >> "$tmp"
-  mv "$tmp" "$NOTES_STATE"
+  remote_notes_set "$1" "$2"
 }
 
-# cleanup_notes_get KEY prints the stored value, or nothing.
+# cleanup_notes_get KEY delegates to remote_notes_get.
 cleanup_notes_get() {
-  [[ -f "$NOTES_STATE" ]] || return 0
-  local line
-  line=$(grep "^${1}=" "$NOTES_STATE" | tail -n1) || return 0
-  printf '%s' "${line#*=}"
+  remote_notes_get "$1"
 }
 
 _sanitize_cell() {
@@ -109,8 +99,8 @@ _sanitize_cell() {
   printf '%s' "${v//|/\/}"
 }
 
-# cleanup_add_change NAME ACTION ORIGINAL_STATE UNDO_STEP STATUS appends one
-# redacted change record to the changes file.
+# cleanup_add_change NAME ACTION ORIGINAL_STATE UNDO_STEP [STATUS] appends one
+# redacted change record to the changes file (default status: applied).
 cleanup_add_change() {
   local cf
   cf=$(_changes_file)
@@ -120,7 +110,19 @@ cleanup_add_change() {
     "$(_sanitize_cell "${2:-unknown}")" \
     "$(_sanitize_cell "${3:-unknown}")" \
     "$(_sanitize_cell "${4:-not recorded}")" \
-    "$(_sanitize_cell "${5:-unknown}")" >> "$cf"
+    "$(_sanitize_cell "${5:-applied}")" >> "$cf"
+}
+
+# cleanup_set_final_status STATUS updates the final-status column of all
+# recorded changes after retest and rollback verification.
+cleanup_set_final_status() {
+  local cf status tmp
+  cf=$(_changes_file)
+  [[ -f "$cf" ]] || return 0
+  status=$(_sanitize_cell "$1")
+  tmp=$(mktemp)
+  sed -E "s/\| [^|]+ \|$/| ${status//\//\\/} |/" "$cf" > "$tmp"
+  mv "$tmp" "$cf"
 }
 
 # cleanup_change_count prints how many change rows were recorded.
@@ -145,6 +147,7 @@ declare -A CLEANUP_CRITERION_LABEL=(
 
 _cleanup_field() {
   local v; v=$(cleanup_notes_get "$2")
+  v="${v//|/\/}"
   printf '| %s | %s |\n' "$1" "${v:-not recorded}"
 }
 
@@ -152,6 +155,8 @@ _compare_row() {
   local label="$1" before_key="$2" after_key="$3" b a
   b=$(cleanup_notes_get "$before_key")
   a=$(cleanup_notes_get "$after_key")
+  b="${b//|/\/}"
+  a="${a//|/\/}"
   printf '| %s | %s | %s |\n' "$label" "${b:-not recorded}" "${a:-not recorded}"
 }
 
@@ -173,6 +178,7 @@ render_cleanup_notes() {
   _cleanup_field "ADB used" adb_used
   _cleanup_field "Debugging off after test" debugging_off_after
   _cleanup_field "Rollback verified" rollback_verified
+  _cleanup_field "What remains enabled" remains_enabled
   _cleanup_field "Outcome summary" outcome_summary
 
   printf '\n## Before and after\n\n| Check | Before | After |\n| --- | --- | --- |\n'

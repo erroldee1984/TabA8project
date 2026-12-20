@@ -281,10 +281,11 @@ fi
 stage "Review and apply one reversible change group (or keep baseline)"
 step "In Settings -> Apps, review unused optional apps (games, promos, streaming, duplicate sync)."
 step "Prefer Disable first. Change one small group at a time and record each original state and undo step."
+step "If optional ADB is needed, verify SM-X200 (adb devices / getprop ro.product.model), active user (am get-current-user), and optional package (pm path PACKAGE) BEFORE disabling anything."
 warn "Preserve Android, One UI Home, Play services, Play Store, WebView, Settings, keyboard, networking and update services."
 warn "Skip bulk debloat lists, RAM cleaners, forced background process limits and Don't keep activities."
 while confirm "Record an optional app or setting change?"; do
-  app_name=""; app_action=""; app_orig=""; app_undo=""; app_status=""
+  app_name=""; app_action=""; app_orig=""; app_undo=""
   printf '  %sApp or package name:%s ' "$BOLD" "$RESET"
   read -r app_name || true
   if [[ -z "$app_name" ]]; then
@@ -301,12 +302,18 @@ while confirm "Record an optional app or setting change?"; do
   read -r app_orig || true
   printf '  %sExact undo step (e.g. Settings -> Apps -> %s -> Enable):%s ' "$BOLD" "$app_name" "$RESET"
   read -r app_undo || true
-  printf '  %sFinal status after testing (kept / restored):%s ' "$BOLD" "$RESET"
-  read -r app_status || true
-  cleanup_add_change "$app_name" "$app_action" "$app_orig" "$app_undo" "$app_status"
+  cleanup_add_change "$app_name" "$app_action" "$app_orig" "$app_undo" "applied"
 done
 if confirm "Did you try a per-app battery exception (only for a reproducible resume failure)?"; then
   cleanup_notes_set battery_exception "yes"
+  bat_app=""; bat_orig=""; bat_undo=""
+  printf '  %sApp given the battery exception (e.g. Termux):%s ' "$BOLD" "$RESET"
+  read -r bat_app || true
+  printf '  %sOriginal battery setting (e.g. optimized):%s ' "$BOLD" "$RESET"
+  read -r bat_orig || true
+  printf '  %sExact undo step (e.g. Remove %s from Never auto sleeping apps):%s ' "$BOLD" "${bat_app:-app}" "$RESET"
+  read -r bat_undo || true
+  cleanup_add_change "${bat_app:-Termux}" "battery exception" "${bat_orig:-optimized}" "${bat_undo:-revert battery setting}" "applied"
 else
   cleanup_notes_set battery_exception "no"
 fi
@@ -368,16 +375,21 @@ if (( $(cleanup_change_count) > 0 )); then
   else
     cleanup_notes_set rollback_verified no
   fi
+  final_status=""
+  printf '  %sFinal status for the recorded changes after testing (kept / restored / mixed):%s ' "$BOLD" "$RESET"
+  read -r final_status || true
+  [[ -n "$final_status" ]] && cleanup_set_final_status "$final_status"
 else
   cleanup_notes_set rollback_verified "n/a (no changes made)"
 fi
+record remains_enabled "What remains enabled (e.g. all Android, One UI, Play, WebView, keyboard and update services):"
 record outcome_summary "Outcome summary (what remains changed/disabled, or 'no-change outcome'):"
 verdict crit_rollback "Is rollback verified (if changes were made) and are comparable before/after results ready?"
 if (( $(cleanup_change_count) > 0 )) && [[ "$(cleanup_notes_get rollback_verified)" != yes ]]; then
   _fail_note crit_rollback "rollback was not verified"
 fi
-if [[ -z "$(cleanup_notes_get outcome_summary)" ]]; then
-  _fail_note crit_rollback "outcome summary was not recorded"
+if [[ -z "$(cleanup_notes_get remains_enabled)" || -z "$(cleanup_notes_get outcome_summary)" ]]; then
+  _fail_note crit_rollback "what remains enabled or outcome summary was not recorded"
 fi
 
 stage "Save the test notes"

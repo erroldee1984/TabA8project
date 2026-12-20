@@ -40,7 +40,7 @@ cat > "$HOME/.local/bin/agy" <<'AGYEOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "--version" ]]; then
-  [[ "${FAKE_VERSION_FAIL:-}" == 1 ]] && exit 1
+  [[ "${FAKE_VERSION_EXIT:-0}" != 0 ]] && exit "${FAKE_VERSION_EXIT}"
   echo "antigravity-cli 1.2.3 (linux-arm64)"
   exit 0
 fi
@@ -48,6 +48,9 @@ if [[ "${FAKE_AGY_MODE:-pass}" == "pass" ]]; then
   printf "console.log('Hello from Antigravity on Tab A8');\n" > hello.js
   exit 0
 elif [[ "${FAKE_AGY_MODE:-}" == "nofile" ]]; then
+  exit 0
+elif [[ "${FAKE_AGY_MODE:-}" == "killhello" ]]; then
+  printf "process.kill(process.pid, 'SIGKILL');\n" > hello.js
   exit 0
 elif [[ "${FAKE_AGY_MODE:-}" == "crash" ]]; then
   exit 137
@@ -69,7 +72,7 @@ chmod +x "$STUBS/fake-pager"
 cat > "$STUBS/fake-editor" <<'EOF'
 #!/usr/bin/env bash
 [[ "${1:-}" == "--version" ]] && { echo "fake-editor 1.0"; exit 0; }
-exit 0
+exit 1
 EOF
 chmod +x "$STUBS/fake-editor"
 
@@ -119,8 +122,17 @@ rm -rf "$D1/agy-check"
 
 out=$(printf 'y\n' | FAKE_INSTALL_EXIT=137 run_cmd "$D1" install 2>&1); rc=$?
 eq "install records signal 9 on installer exit 137" "$rc" "1"
-has "records SIGKILL on install failure" "$(cat "$D1/taba8-issue-6-results.md")" "exited 137"
+install_137_md=$(cat "$D1/taba8-issue-6-results.md")
+has "records exit 137 on install failure" "$install_137_md" "exited 137"
+has "records SIGKILL on install failure" "$install_137_md" "SIGKILL"
 rm -rf "$D1/agy-check"
+
+D_VER137="$TMP/dver137"; mkdir -p "$D_VER137"
+out=$(printf 'y\n' | FAKE_VERSION_EXIT=137 run_cmd "$D_VER137" install 2>&1); rc=$?
+eq "install fails when agy --version exits 137" "$rc" "1"
+ver_137_md=$(cat "$D_VER137/taba8-issue-6-results.md")
+has "records exit 137 on agy --version" "$ver_137_md" "exited 137"
+has "records SIGKILL on agy --version" "$ver_137_md" "SIGKILL"
 
 out=$(printf 'y\n' | run_cmd "$D1" install 2>&1); rc=$?
 eq "install succeeds after inspection" "$rc" "0"
@@ -144,6 +156,26 @@ printf 'y\n' | run_cmd "$D_NOFILE" install >/dev/null 2>&1
 out=$(printf 'y\n' | FAKE_AGY_MODE=nofile run_cmd "$D_NOFILE" trial 2>&1); rc=$?
 eq "trial fails when hello.js was not created" "$rc" "1"
 has "explains missing hello.js" "$out" "hello.js"
+
+echo "trial (non-zero agy exit fails even with hello.js and yes answer)"
+D_CRASH_PASS="$TMP/dcrashpass"; mkdir -p "$D_CRASH_PASS"
+printf 'y\n' | run_cmd "$D_CRASH_PASS" install >/dev/null 2>&1
+printf "console.log('stale');\n" > "$D_CRASH_PASS/agy-check/hello.js"
+out=$(printf 'y\ny\n' | FAKE_AGY_MODE=crash run_cmd "$D_CRASH_PASS" trial 2>&1); rc=$?
+eq "trial fails when agy exits 137 even if hello.js exists and user answers yes" "$rc" "1"
+crash_pass_md=$(cat "$D_CRASH_PASS/taba8-issue-6-results.md")
+has "records trial FAIL on agy exit 137" "$crash_pass_md" "## trial: FAIL"
+has "records SIGKILL on agy exit 137 with yes answer" "$crash_pass_md" "SIGKILL"
+lacks "does not record PASS on agy exit 137" "$crash_pass_md" "## trial: PASS"
+
+echo "trial (hello.js killed with SIGKILL records annotation)"
+D_KILLHELLO="$TMP/dkillhello"; mkdir -p "$D_KILLHELLO"
+printf 'y\n' | run_cmd "$D_KILLHELLO" install >/dev/null 2>&1
+out=$(printf 'y\ny\n' | FAKE_AGY_MODE=killhello run_cmd "$D_KILLHELLO" trial 2>&1); rc=$?
+eq "trial fails when node hello.js exits 137" "$rc" "1"
+killhello_md=$(cat "$D_KILLHELLO/taba8-issue-6-results.md")
+has "records exit 137 on node hello.js" "$killhello_md" "exited 137"
+has "records SIGKILL on node hello.js" "$killhello_md" "SIGKILL"
 
 echo "trial (compatibility failure path is valid and redacted)"
 D_COMPAT="$TMP/dcompat"; mkdir -p "$D_COMPAT"

@@ -37,6 +37,14 @@ RESULT_LINES=()
 pass() { RESULT_LINES+=("PASS $1"); printf '  PASS %s\n' "$1"; }
 flunk() { RESULT_LINES+=("FAIL $1"); printf '  FAIL %s\n' "$1"; FAILED=1; }
 note_line() { RESULT_LINES+=("NOTE $1"); printf '  NOTE %s\n' "$1"; }
+format_exit() {
+  local rc="$1"
+  if (( rc == 137 )); then
+    printf 'exited 137 (SIGKILL / possible memory limit)'
+  else
+    printf 'exited %s' "$rc"
+  fi
+}
 ask() { printf '%s ' "$1"; local reply=""; read -r reply || true; printf '%s' "$reply" > "$ANSWER"; }
 
 usage() {
@@ -175,7 +183,7 @@ cmd_install() {
   printf 'Downloading Google official installer to %s/install-agy.sh\n' "$TRIAL_DIR"
   curl -fsSL "$INSTALLER_URL" -o "$TRIAL_DIR/install-agy.sh" || rc=$?
   if (( rc != 0 )); then
-    flunk "stage: download official installer (curl exited $rc)"
+    flunk "stage: download official installer (curl $(format_exit "$rc"))"
     record_results install
     return 1
   fi
@@ -194,11 +202,7 @@ cmd_install() {
   rc=0
   bash "$TRIAL_DIR/install-agy.sh" || rc=$?
   if (( rc != 0 )); then
-    if (( rc == 137 )); then
-      flunk "stage: run official installer (exited 137, SIGKILL / possible memory limit)"
-    else
-      flunk "stage: run official installer (exited $rc)"
-    fi
+    flunk "stage: run official installer ($(format_exit "$rc"))"
     note_line "Avoid patched binaries and unofficial token helpers; run taba8-agy verify-baseline."
     record_results install
     return 1
@@ -214,7 +218,7 @@ cmd_install() {
   rc=0
   ver=$("$agy_path" --version 2>&1) || rc=$?
   if (( rc != 0 || ${#ver} == 0 )); then
-    flunk "stage: agy --version (exited $rc)"
+    flunk "stage: agy --version ($(format_exit "$rc"))"
     record_results install
     return 1
   fi
@@ -225,7 +229,7 @@ cmd_install() {
 }
 
 cmd_trial() {
-  local agy_path rc=0 stage_failed detail out
+  local agy_path agy_rc=0 rc=0 stage_failed detail out
   if [[ "$(id -u)" == 0 ]]; then
     flunk "user: root (run as normal node user, never root)"
     record_results trial
@@ -249,17 +253,16 @@ Starting the official Antigravity CLI in the throwaway directory:
   4. Stop on authentication, permission or stability issues (no patched binaries or unofficial token helpers).
 EOF
 
-  "$agy_path" || rc=$?
-  if (( rc != 0 )); then
-    if (( rc == 137 )); then
-      note_line "cli: exited 137 (SIGKILL / possible memory limit)"
-    else
-      note_line "cli: exited $rc"
-    fi
+  "$agy_path" || agy_rc=$?
+  if (( agy_rc != 0 )); then
+    printf '  NOTE cli: %s\n' "$(format_exit "$agy_rc")"
   fi
 
   ask "Did official sign-in, reviewed edit, and CLI exit succeed? [y/N]"
   if ! [[ "$(cat "$ANSWER")" =~ ^[Yy] ]]; then
+    if (( agy_rc != 0 )); then
+      RESULT_LINES+=("NOTE cli: $(format_exit "$agy_rc")")
+    fi
     ask "Which stage failed? (e.g. startup, sign-in, permission review, edit, stability):"
     stage_failed=$(redact_line "$(cat "$ANSWER")")
     ask "Short failure note (URLs, emails, IPs and codes are redacted):"
@@ -270,6 +273,12 @@ EOF
     record_results trial COMPATIBILITY_FAILURE
     printf 'Next: taba8-agy verify-baseline\n'
     return 0
+  fi
+
+  if (( agy_rc != 0 )); then
+    flunk "cli: $(format_exit "$agy_rc")"
+    record_results trial
+    return 1
   fi
 
   if [[ ! -s "$TRIAL_DIR/hello.js" ]]; then
@@ -291,7 +300,7 @@ EOF
   rc=0
   out=$(node "$TRIAL_DIR/hello.js" 2>&1) || rc=$?
   if (( rc != 0 || ${#out} == 0 )); then
-    flunk "run: node hello.js failed (exit $rc)"
+    flunk "run: node hello.js failed ($(format_exit "$rc"))"
     record_results trial
     return 1
   fi

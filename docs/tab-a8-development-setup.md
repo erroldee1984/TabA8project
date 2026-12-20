@@ -58,6 +58,8 @@ Run `scripts/issue-1-prepare-tablet.sh` from this repository on the home PC. It 
 
 ### 2. Connect the home computer
 
+Run `scripts/issue-2-t3-remote.sh` from this repository on the home PC. It walks through these steps, can start the harmless loopback preview server (`scripts/t3-preview-server.mjs`) on `127.0.0.1` to verify the same host process stays alive across the five-minute lock, and writes redacted results to `docs/test-notes/issue-2.md`. Run the tests with `bash tests/run.sh`.
+
 1. On the **existing T3 host**, open **Settings → Sharing & access**, sign in, enable **T3 Connect** and turn on **Require approval for new devices**. Keep the computer awake while away. Use T3’s background service for unattended access or leave the desktop window open. Closing the last desktop window can stop its server.
 2. Sign in on the tablet. Compare the displayed approval code on the trusted device and approve only your tablet. Keep codes out of chat. Review the environments that appear. Avoid pairing a host with unnecessary privileges.
 3. Open a harmless project and run a development server on the PC. In the tablet’s T3 client open the host preview, then use **Open on this device** if you want native scrolling. Directly typing `127.0.0.1` in tablet Chrome reaches the tablet. Use T3’s preview tunnel for a server on the PC.

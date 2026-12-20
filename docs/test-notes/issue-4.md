@@ -4,6 +4,24 @@ Results for [issue #4](https://github.com/erroldee1984/TabA8project/issues/4), r
 
 No compiler failures or signal 9 process terminations occurred during setup, warming, offline editing, Chrome reload, or server restart.
 
+## setup: PASS
+
+- Date: 2026-12-20 17:57
+- PASS platform: linux arm64
+- PASS node: v24.24.0
+- PASS sqlite: node:sqlite
+- PASS npm: 11.21.3
+- PASS curl: available
+- PASS editor: nano
+- PASS home: writable
+- PASS user: node
+- PASS project: inside home
+- PASS lockfile: package-lock.json
+- PASS next: 16.5.3
+- PASS react: 19.3.1
+- PASS react-dom: 19.3.1
+- PASS seed: offline OK
+
 ## warm (online): PASS
 
 - Date: 2026-12-20 18:05

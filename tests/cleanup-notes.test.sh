@@ -33,6 +33,10 @@ is_protected_package "com.sec.android.app.launcher"; eq "protects One UI Home" "
 is_protected_package "com.android.settings"; eq "protects Settings" "$?" "0"
 is_protected_package "com.samsung.android.honeyboard"; eq "protects Samsung keyboard" "$?" "0"
 is_protected_package "com.wssyncmldm"; eq "protects Samsung software update" "$?" "0"
+is_protected_package "com.google.android.permissioncontroller"; eq "protects Mainline Permission Controller" "$?" "0"
+is_protected_package "com.google.android.networkstack"; eq "protects Mainline NetworkStack" "$?" "0"
+is_protected_package "com.google.android.networkstack.tethering"; eq "protects Mainline NetworkStack tethering" "$?" "0"
+is_protected_package "com.google.android.providers.media.module"; eq "protects Mainline MediaProvider" "$?" "0"
 is_protected_package "com.netflix.mediaclient"; eq "allows optional streaming app" "$?" "1"
 is_protected_package "Samsung Free"; eq "allows optional promotional app name" "$?" "1"
 
@@ -81,6 +85,21 @@ has "shows comparable before/after T3 reopen" "$md" "| Time to reopen T3 and int
 has "shows comparable before/after local save" "$md" "| Save a local change and reload | 1.8s (runs: 2.1, 1.6, 1.8) | 1.5s (runs: 1.6, 1.4, 1.5) |"
 has "lists app change and undo step" "$md" "| Samsung Free | disabled | enabled | Settings -> Apps -> Samsung Free -> Enable | kept |"
 has "passes overall" "$md" "**Result:** pass"
+
+echo "cleanup_set_final_status escaping"
+NOTES_STATE="$TMP/status.state"
+cleanup_notes_reset
+cleanup_add_change "Samsung Free" "disabled" "enabled" "Settings -> Apps -> Samsung Free -> Enable" "applied"
+cleanup_add_change "App Two" "disabled" "enabled" "Settings -> Apps -> App Two -> Enable" "applied"
+cleanup_set_final_status 'mixed (1 kept & 1 restored \ \1 / 50%)'
+status_rc=$?
+eq "handles &, backslash, backreference, slash and percent without error" "$status_rc" "0"
+md_st=$(render_cleanup_notes)
+has "preserves literal &, backslash, backreference, slash and percent on first row" "$md_st" '| Samsung Free | disabled | enabled | Settings -> Apps -> Samsung Free -> Enable | mixed (1 kept & 1 restored \ \1 / 50%) |'
+has "preserves literal &, backslash, backreference, slash and percent on second row" "$md_st" '| App Two | disabled | enabled | Settings -> Apps -> App Two -> Enable | mixed (1 kept & 1 restored \ \1 / 50%) |'
+cleanup_set_final_status 'kept|restored'
+md_st_pipe=$(render_cleanup_notes)
+has "escapes pipe in final status" "$md_st_pipe" '| Samsung Free | disabled | enabled | Settings -> Apps -> Samsung Free -> Enable | kept/restored |'
 
 echo "no-change outcome"
 NOTES_STATE="$TMP/nochange.state"

@@ -55,6 +55,9 @@ is_protected_package() {
     com.google.android.webview|\
     com.google.android.packageinstaller|\
     com.google.android.documentsui|\
+    com.google.android.permissioncontroller|\
+    com.google.android.networkstack*|\
+    com.google.android.providers.*|\
     com.google.android.inputmethod.*|\
     com.sec.android.app.launcher|\
     com.sec.android.soagent|\
@@ -116,13 +119,26 @@ cleanup_add_change() {
 # cleanup_set_final_status STATUS updates the final-status column of all
 # recorded changes after retest and rollback verification.
 cleanup_set_final_status() {
-  local cf status tmp
+  local cf status tmp line prefix
   cf=$(_changes_file)
   [[ -f "$cf" ]] || return 0
   status=$(_sanitize_cell "$1")
-  tmp=$(mktemp)
-  sed -E "s/\| [^|]+ \|$/| ${status//\//\\/} |/" "$cf" > "$tmp"
-  mv "$tmp" "$cf"
+  tmp=$(mktemp) || return 1
+  if ! {
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == *"| "*" |" ]]; then
+        prefix="${line%|*}"
+        prefix="${prefix%|*}"
+        printf '%s| %s |\n' "$prefix" "$status"
+      else
+        printf '%s\n' "$line"
+      fi
+    done < "$cf" > "$tmp"
+  }; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$cf" || { rm -f "$tmp"; return 1; }
 }
 
 # cleanup_change_count prints how many change rows were recorded.

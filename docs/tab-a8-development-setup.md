@@ -160,6 +160,27 @@ git --version
 
 #### First local test
 
+**Scripted path.** `tablet/termux-setup.sh install` copies `tablet/nextjs-sqlite-check.sh` into the guest as `taba8-nextjs`. After pulling the latest repo in Termux (`cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install`), run inside the guest (`webdev`):
+
+```sh
+taba8-nextjs setup            # creates ~/tab-a8-check (ESM, lockfile, Next 16, React 19, SQLite)
+taba8-nextjs serve            # session 1: one Webpack dev server on 127.0.0.1:3000
+```
+
+In a second Termux session (`webdev`):
+
+```sh
+taba8-nextjs warm             # while online: warms / and /api/check
+# Turn off Wi-Fi, reload http://127.0.0.1:3000/ in Chrome, then:
+taba8-nextjs offline-check    # edits app/page.js offline and verifies both routes
+# Stop serve (Ctrl+C), start `taba8-nextjs serve` from a fresh session, then:
+taba8-nextjs verify-restart   # verifies the edited greeting and /api/check after restart
+```
+
+Results append to `~/taba8-issue-4-results.md` (including any compiler failure or signal 9 termination), ready to copy into `docs/test-notes/issue-4.md` separately from the PC test.
+
+The manual steps below are what `taba8-nextjs` does.
+
 Run this once in the guest as the `node` user. It creates a fresh directory and an offline fixture. If the directory already exists, the first line exits the guest instead of overwriting your work. The sample deliberately sets ES modules and uses [Next’s Webpack option](https://nextjs.org/docs/app/api-reference/cli/next) and [Node’s built-in SQLite](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html) to keep the test small.
 
 ```sh

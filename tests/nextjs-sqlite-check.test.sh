@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# Tests for tablet/nextjs-sqlite-check.sh. Run: bash tests/nextjs-sqlite-check.test.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$ROOT/tablet/nextjs-sqlite-check.sh"
+
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [[ -n "${2:-}" ]] && printf '       %s\n' "$2"; }
+eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else fail "$1" "expected [$3] got [$2]"; fi; }
+has()  { if [[ "$2" == *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] not in: ${2:0:400}"; fi; }
+lacks(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] unexpectedly present"; fi; }
+
+TMP=$(mktemp -d)
+BG_PIDS=()
+cleanup() {
+  local pid
+  for pid in "${BG_PIDS[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+HOST_PLATFORM=$(node -p 'process.platform')
+HOST_ARCH=$(node -p 'process.arch')
+HOST_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
+
+# Fake npm that creates package.json, package-lock.json, and a lightweight
+# loopback dev server at ./node_modules/.bin/next that serves app/page.js and
+# reads demo.sqlite via Node's real node:sqlite!
+make_fake_npm() {
+  local bin_dir="$1"
+  mkdir -p "$bin_dir"
+  cat > "$bin_dir/npm" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --version) echo "11.0.0"; exit 0 ;;
+  init)
+    printf '{"name":"tab-a8-check","version":"1.0.0"}\n' > package.json
+    exit 0 ;;
+  pkg)
+    if [[ "${2:-}" == "set" && "${3:-}" == "type=module" ]]; then
+      node -e '
+        const fs = require("node:fs");
+        const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+        p.type = "module";
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+      '
+    fi
+    exit 0 ;;
+  install)
+    [[ "${FAKE_NPM_FAIL:-}" == "install" ]] && { echo "npm ERR! simulated install failure" >&2; exit 1; }
+    mkdir -p node_modules/.bin node_modules/next node_modules/react node_modules/react-dom
+    printf '{"name":"next","version":"16.5.3"}\n' > node_modules/next/package.json
+    printf '{"name":"react","version":"19.3.1"}\n' > node_modules/react/package.json
+    printf '{"name":"react-dom","version":"19.3.1"}\n' > node_modules/react-dom/package.json
+    printf '{"name":"tab-a8-check","lockfileVersion":3}\n' > package-lock.json
+    cat > node_modules/.bin/next <<'NEXTEOF'
+#!/usr/bin/env node
+import fs from 'node:fs';
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_NEXT_EXIT) {
+  process.stderr.write(process.env.FAKE_NEXT_ERR || 'simulated next failure\n');
+  process.exit(Number(process.env.FAKE_NEXT_EXIT));
+}
+let host = '127.0.0.1';
+let port = 3000;
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === '--hostname') host = args[i + 1];
+  if (args[i] === '--port') port = Number(args[i + 1]);
+}
+const server = http.createServer((req, res) => {
+  if (req.url === '/') {
+    const src = fs.readFileSync('app/page.js', 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(src);
+    return;
+  }
+  if (req.url === '/api/check') {
+    const db = new DatabaseSync('demo.sqlite');
+    try {
+      const row = db.prepare('SELECT label FROM demo WHERE id = 1').get();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(row));
+    } finally {
+      db.close();
+    }
+    return;
+  }
+  res.writeHead(404);
+  res.end('not found');
+});
+const stop = () => {
+  server.close(() => process.exit(0));
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
+server.listen(port, host, () => {
+  process.stdout.write(`Ready on http://${host}:${port}\n`);
+});
+NEXTEOF
+    chmod +x node_modules/.bin/next
+    exit 0 ;;
+esac
+EOF
+  chmod +x "$bin_dir/npm"
+}
+
+# Fake curl that simulates online/offline for the probe URL while passing real
+# loopback HTTP requests through to system curl.
+SYS_CURL=$(command -v curl)
+make_fake_curl() {
+  local bin_dir="$1"
+  cat > "$bin_dir/curl" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ "\$arg" == *"probe.invalid"* ]]; then
+    mode=\$(cat "\${FAKE_NET_FILE:-/dev/null}" 2>/dev/null || echo offline)
+    case "\$mode" in
+      online) exit 0 ;;
+      offline) exit 6 ;;
+      broken) exit 35 ;;
+    esac
+  fi
+done
+exec "$SYS_CURL" "\$@"
+EOF
+  chmod +x "$bin_dir/curl"
+}
+
+make_fake_editor() {
+  local bin_dir="$1"
+  cat > "$bin_dir/fake-editor" <<'EOF'
+#!/usr/bin/env bash
+target="$1"
+if [[ -n "${FAKE_EDIT_TEXT:-}" ]]; then
+  cat > "$target" <<JSEOF
+export default function Page() {
+  return <main>${FAKE_EDIT_TEXT} <a href="/api/check">Read SQLite</a></main>
+}
+JSEOF
+fi
+EOF
+  chmod +x "$bin_dir/fake-editor"
+}
+
+# Pick a free ephemeral loopback port for the fake Next server.
+free_port() {
+  node -e '
+    const net = require("node:net");
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => process.stdout.write(String(p)));
+    });
+  '
+}
+
+STUBS="$TMP/stubs"
+make_fake_npm "$STUBS"
+make_fake_curl "$STUBS"
+make_fake_editor "$STUBS"
+
+run_cmd() {
+  local dir="$1"; shift
+  env PATH="$STUBS:$PATH" HOME="$dir" \
+    TABA8_EXPECT_PLATFORM="$HOST_PLATFORM" \
+    TABA8_EXPECT_ARCH="$HOST_ARCH" \
+    TABA8_NODE_MAJOR="$HOST_MAJOR" \
+    TABA8_EDITOR="$STUBS/fake-editor" \
+    TABA8_OFFLINE_PROBE="https://probe.invalid" \
+    TABA8_PORT="${PORT:-3000}" \
+    FAKE_NET_FILE="$dir/net" \
+    bash "$SCRIPT" "$@"
+}
+
+echo "setup"
+D1="$TMP/d1"; mkdir -p "$D1"
+out=$(run_cmd "$D1" setup 2>&1); rc=$?
+eq "setup succeeds" "$rc" "0"
+has "reports platform and arch" "$out" "PASS platform: $HOST_PLATFORM $HOST_ARCH"
+has "reports node version" "$out" "PASS node: v$HOST_MAJOR."
+has "reports node:sqlite available" "$out" "PASS sqlite: node:sqlite"
+has "reports next 16 installed" "$out" "PASS next: 16.5.3"
+has "reports react 19 installed" "$out" "PASS react: 19.3.1"
+has "reports lockfile created" "$out" "PASS lockfile: package-lock.json"
+has "reports sqlite seeded" "$out" "PASS seed: offline OK"
+eq "sets type=module in package.json" "$(node -p "JSON.parse(require('fs').readFileSync('$D1/tab-a8-check/package.json','utf8')).type")" "module"
+eq "creates app/api/check/route.js" "$([[ -f "$D1/tab-a8-check/app/api/check/route.js" ]] && echo yes)" "yes"
+has "records setup pass in results" "$(cat "$D1/taba8-issue-4-results.md" 2>/dev/null)" "## setup: PASS"
+
+out=$(run_cmd "$D1" setup 2>&1); rc=$?
+eq "refuses to overwrite existing project" "$rc" "1"
+has "explains existing directory" "$out" "already exists"
+
+D_FAIL="$TMP/dfail"; mkdir -p "$D_FAIL"
+out=$(FAKE_NPM_FAIL=install run_cmd "$D_FAIL" setup 2>&1); rc=$?
+eq "fails cleanly when npm install fails" "$rc" "1"
+has "records npm install failure in results" "$(cat "$D_FAIL/taba8-issue-4-results.md" 2>/dev/null)" "## setup: FAIL"
+
+echo "serve, warm, offline-check, and verify-restart"
+PORT=$(free_port)
+run_cmd "$D1" serve > "$D1/serve.out" 2>&1 &
+SRV_PID=$!
+BG_PIDS+=("$SRV_PID")
+for _ in $(seq 1 50); do
+  grep -q "Ready on http://127.0.0.1:$PORT" "$D1/serve.out" 2>/dev/null && break
+  sleep 0.1
+done
+
+echo online > "$D1/net"
+out=$(run_cmd "$D1" warm 2>&1); rc=$?
+eq "warm succeeds against running server" "$rc" "0"
+has "warm checks home page" "$out" "PASS page: HTTP 200"
+has "warm checks sqlite route" "$out" "PASS api: offline OK"
+has "records warm pass in results" "$(cat "$D1/taba8-issue-4-results.md")" "## warm (online): PASS"
+
+# Offline check must fail while still online
+out=$(printf '\n\n\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails while online" "$rc" "1"
+has "says network is still up" "$out" "still online"
+
+# Offline check passes when offline and greeting is edited
+echo offline > "$D1/net"
+out=$(printf '\nEdited offline on Tab A8\n' | FAKE_EDIT_TEXT="Edited offline on Tab A8" run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check succeeds with offline edit" "$rc" "0"
+has "verifies offline state" "$out" "PASS offline: no network during the edit"
+has "verifies updated greeting on reload" "$out" "PASS reload: Edited offline on Tab A8"
+has "verifies sqlite route still works offline" "$out" "PASS api: offline OK"
+has "records offline-check pass" "$(cat "$D1/taba8-issue-4-results.md")" "## offline-check: PASS"
+
+# Stop and restart server, then run verify-restart
+kill -TERM "$SRV_PID"
+wait "$SRV_PID" 2>/dev/null || true
+
+PORT=$(free_port)
+run_cmd "$D1" serve > "$D1/serve2.out" 2>&1 &
+SRV_PID2=$!
+BG_PIDS+=("$SRV_PID2")
+for _ in $(seq 1 50); do
+  grep -q "Ready on http://127.0.0.1:$PORT" "$D1/serve2.out" 2>/dev/null && break
+  sleep 0.1
+done
+
+out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
+eq "verify-restart succeeds after restart" "$rc" "0"
+has "verifies edited greeting survived restart" "$out" "PASS page: Edited offline on Tab A8"
+has "verifies sqlite route survived restart" "$out" "PASS api: offline OK"
+has "records verify-restart pass" "$(cat "$D1/taba8-issue-4-results.md")" "## verify-restart: PASS"
+
+kill -TERM "$SRV_PID2"
+wait "$SRV_PID2" 2>/dev/null || true
+
+echo "serve records compiler failure or signal 9 termination"
+out=$(FAKE_NEXT_EXIT=137 FAKE_NEXT_ERR="Killed" run_cmd "$D1" serve 2>&1); rc=$?
+eq "serve returns non-zero on signal 9" "$rc" "137"
+has "records signal 9 in results" "$(cat "$D1/taba8-issue-4-results.md")" "exited 137"
+has "notes SIGKILL / memory limit" "$(cat "$D1/taba8-issue-4-results.md")" "SIGKILL"
+
+echo "usage"
+out=$(run_cmd "$D1" bogus 2>&1); rc=$?
+eq "rejects unknown subcommand" "$rc" "2"
+has "prints usage" "$out" "Usage: taba8-nextjs"
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+(( FAIL == 0 ))

@@ -19,6 +19,7 @@ IMAGE="node:24-bookworm-slim"
 MIN_FREE_KB=$((4 * 1024 * 1024))
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECKER="$HERE/workspace-check.sh"
+NEXTJS_CHECKER="$HERE/nextjs-sqlite-check.sh"
 RESULTS="$HOME/taba8-issue-3-results.md"
 
 FAILED=0
@@ -105,6 +106,8 @@ install_all() {
     bash -c 'apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git nano less'
   step "copy the checker into the guest" proot-distro login "$GUEST" -- \
     bash -c 'cat > /usr/local/bin/taba8-check && chmod 755 /usr/local/bin/taba8-check' < "$CHECKER"
+  step "copy the Next.js checker into the guest" proot-distro login "$GUEST" -- \
+    bash -c 'cat > /usr/local/bin/taba8-nextjs && chmod 755 /usr/local/bin/taba8-nextjs' < "$NEXTJS_CHECKER"
   step "check the guest tools" proot-distro login "$GUEST" --user node -- taba8-check tools
   cat <<'EOF'
 

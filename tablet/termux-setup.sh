@@ -9,7 +9,7 @@
 # install sets up:
 #   - the Termux packages proot-distro, git, nano, curl
 #   - a PRoot-Distro guest "webdev" from the official node:24-bookworm-slim image
-#   - taba8-check (workspace-check.sh) and taba8-nextjs (nextjs-sqlite-check.sh) inside the guest, plus a Termux copy of taba8-check for the fallback
+#   - taba8-check (workspace-check.sh), taba8-nextjs (nextjs-sqlite-check.sh) and taba8-agy (antigravity-trial.sh) inside the guest, plus a Termux copy of taba8-check for the fallback
 #   - a `webdev` command that logs in to the guest as the normal node user
 
 set -euo pipefail
@@ -20,6 +20,7 @@ MIN_FREE_KB=$((4 * 1024 * 1024))
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECKER="$HERE/workspace-check.sh"
 NEXTJS_CHECKER="$HERE/nextjs-sqlite-check.sh"
+AGY_CHECKER="$HERE/antigravity-trial.sh"
 RESULTS="$HOME/taba8-issue-3-results.md"
 
 FAILED=0
@@ -108,6 +109,8 @@ install_all() {
     bash -c 'cat > /usr/local/bin/taba8-check && chmod 755 /usr/local/bin/taba8-check' < "$CHECKER"
   step "copy the Next.js checker into the guest" proot-distro login "$GUEST" -- \
     bash -c 'cat > /usr/local/bin/taba8-nextjs && chmod 755 /usr/local/bin/taba8-nextjs' < "$NEXTJS_CHECKER"
+  step "copy the Antigravity trial checker into the guest" proot-distro login "$GUEST" -- \
+    bash -c 'cat > /usr/local/bin/taba8-agy && chmod 755 /usr/local/bin/taba8-agy' < "$AGY_CHECKER"
   step "check the guest tools" proot-distro login "$GUEST" --user node -- taba8-check tools
   cat <<'EOF'
 

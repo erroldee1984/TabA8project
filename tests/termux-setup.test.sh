@@ -31,6 +31,7 @@ case "$1" in
   login)
     if [[ "$*" == *"cat > /usr/local/bin/taba8-check"* ]]; then cat > "$STUB_COPIED"; exit 0; fi
     if [[ "$*" == *"cat > /usr/local/bin/taba8-nextjs"* ]]; then cat > "$STUB_NEXTJS_COPIED"; exit 0; fi
+    if [[ "$*" == *"cat > /usr/local/bin/taba8-agy"* ]]; then cat > "$STUB_AGY_COPIED"; exit 0; fi
     if [[ "$*" == *"taba8-check tools"* ]]; then [[ "${STUB_FAIL:-}" == tools ]] && { echo "  FAIL node: v20.0.0"; exit 1; }; echo "  PASS node: v24.0.0"; exit 0; fi
     if [[ "$*" == *"apt-get"* ]]; then [[ "${STUB_FAIL:-}" == apt ]] && exit 100; exit 0; fi
     if [[ "$*" == *"git bundle"* ]]; then
@@ -48,7 +49,7 @@ run() {
   D="$TMP/$name"; mkdir -p "$D/home" "$D/usr/bin"
   env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" \
     TERMUX_APK_RELEASE="${RELEASE-F_DROID}" STUB_LOG="$D/log" \
-    STUB_COPIED="$D/copied" STUB_NEXTJS_COPIED="$D/nextjs-copied" \
+    STUB_COPIED="$D/copied" STUB_NEXTJS_COPIED="$D/nextjs-copied" STUB_AGY_COPIED="$D/agy-copied" \
     bash "$SETUP" "$@" > "$D/out" 2>&1
   RC=$?; OUT=$(cat "$D/out"); LOG=$(cat "$D/log" 2>/dev/null || true)
 }
@@ -84,6 +85,7 @@ has "installs the Node 24 slim image" "$LOG" "proot-distro install node:24-bookw
 has "prepares the guest as root" "$LOG" "apt-get install -y --no-install-recommends ca-certificates curl git nano less"
 eq  "copies the checker into the guest" "$(cmp -s "$D/copied" "$ROOT/tablet/workspace-check.sh" && echo same)" "same"
 eq  "copies the Next.js checker into the guest" "$(cmp -s "$D/nextjs-copied" "$ROOT/tablet/nextjs-sqlite-check.sh" && echo same)" "same"
+eq  "copies the Antigravity trial checker into the guest" "$(cmp -s "$D/agy-copied" "$ROOT/tablet/antigravity-trial.sh" && echo same)" "same"
 eq  "installs the checker in Termux for fallback" "$(cmp -s "$D/usr/bin/taba8-check" "$ROOT/tablet/workspace-check.sh" && echo same)" "same"
 has "writes a webdev launcher" "$(cat "$D/usr/bin/webdev" 2>/dev/null)" "proot-distro login webdev --user node"
 eq  "makes the launcher executable" "$([[ -x "$D/usr/bin/webdev" ]] && echo yes)" "yes"

@@ -68,6 +68,7 @@ chmod +x "$STUBS/fake-pager"
 
 cat > "$STUBS/fake-editor" <<'EOF'
 #!/usr/bin/env bash
+[[ "${1:-}" == "--version" ]] && { echo "fake-editor 1.0"; exit 0; }
 exit 0
 EOF
 chmod +x "$STUBS/fake-editor"
@@ -98,8 +99,13 @@ D_UNSAFE="$TMP/dunsafe"; mkdir -p "$D_UNSAFE"
 out=$(printf 'n\nprivate keys present in Termux\n' | run_cmd "$D_UNSAFE" preflight 2>&1); rc=$?
 eq "preflight stops cleanly when sensitive files are in reach" "$rc" "1"
 has "records why trial cannot safely proceed" "$(cat "$D_UNSAFE/taba8-issue-6-results.md" 2>/dev/null)" "private keys present in Termux"
+has "records safe stop as NOTE rather than FAIL" "$(cat "$D_UNSAFE/taba8-issue-6-results.md" 2>/dev/null)" "NOTE isolation: trial stopped safely"
 
 echo "install"
+out=$(env PATH="$STUBS:$PATH" HOME="$D1" TABA8_PAGER="no-such-pager-bin" TABA8_AGY_INSTALLER_URL="https://installer.invalid/install.sh" bash "$SCRIPT" install </dev/null 2>&1); rc=$?
+eq "install fails cleanly when pager is missing" "$rc" "1"
+has "names missing pager" "$out" "no-such-pager-bin"
+eq "does not create throwaway dir when pager is missing" "$([[ ! -e "$D1/agy-check" ]] && echo clean)" "clean"
 out=$(printf 'n\n' | run_cmd "$D1" install 2>&1); rc=$?
 eq "install stops when user declines after inspection" "$rc" "1"
 eq "inspected installer before prompting" "$([[ -f "$D1/agy-check/install-agy.sh.inspected" ]] && echo yes)" "yes"
@@ -142,7 +148,7 @@ has "explains missing hello.js" "$out" "hello.js"
 echo "trial (compatibility failure path is valid and redacted)"
 D_COMPAT="$TMP/dcompat"; mkdir -p "$D_COMPAT"
 printf 'y\n' | run_cmd "$D_COMPAT" install >/dev/null 2>&1
-out=$(printf 'n\nsign-in\nOAuth callback https://accounts.google.com/o/oauth2?code=482913 failed for dev@example.com on 192.168.1.9\n' | FAKE_AGY_MODE=crash run_cmd "$D_COMPAT" trial 2>&1); rc=$?
+out=$(printf 'n\nsign-in\nOAuth callback https://accounts.google.com/o/oauth2?token=abc failed with code 482913 for dev@example.com on 192.168.1.9 and 2001:db8::1 ok\n' | FAKE_AGY_MODE=crash run_cmd "$D_COMPAT" trial 2>&1); rc=$?
 eq "documented compatibility failure exits 0" "$rc" "0"
 md=$(cat "$D_COMPAT/taba8-issue-6-results.md")
 has "records compatibility failure heading" "$md" "## trial: COMPATIBILITY_FAILURE"
@@ -151,7 +157,9 @@ has "records crash exit code" "$md" "exited 137"
 lacks "redacts OAuth URL" "$md" "accounts.google.com"
 lacks "redacts email" "$md" "dev@example.com"
 lacks "redacts IPv4" "$md" "192.168.1.9"
-lacks "redacts 6-digit code" "$md" "482913"
+lacks "redacts standalone 6-digit code" "$md" "482913"
+lacks "redacts IPv6" "$md" "2001:db8::1"
+has "does not corrupt text after IPv6" "$md" "[redacted-ip] ok"
 
 echo "verify-baseline"
 out=$(run_cmd "$D1" verify-baseline 2>&1); rc=$?

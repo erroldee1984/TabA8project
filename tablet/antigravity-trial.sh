@@ -50,8 +50,9 @@ redact_line() {
     -e 's#([Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?)://[^[:space:]]*[^[:space:].,;)]#[redacted-url]#g' \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \
     -e ':u' -e 's/(^|[^0-9A-Fa-f-])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}([^0-9A-Fa-f-]|$)/\1[redacted-id]\2/g' -e 'tu' \
-    -e 's/\[([0-9A-Fa-f]*:[0-9A-Fa-f:]+|([0-9A-Fa-f]{0,4}:){1,6}([0-9]{1,3}\.){3}[0-9]{1,3})\](:[0-9]+)?/[redacted-ip]/g' \
-    -e ':v' -e 's/(^|[^0-9A-Fa-f:])(([0-9A-Fa-f]{1,4}:){1,6}:([0-9]{1,3}\.){3}[0-9]{1,3}|::([0-9A-Fa-f]{1,4}:){0,5}([0-9]{1,3}\.){3}[0-9]{1,3}|([0-9A-Fa-f]{1,4}:){1,7}:[0-9A-Fa-f:]*|::[0-9A-Fa-f:]+|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4})(:[0-9]+)?(%[A-Za-z0-9._-]+)?([^0-9A-Fa-f:.]|$)/\1[redacted-ip]\10/g' -e 'tv' \
+    -e 's/\[([0-9A-Fa-f]*:)+(([0-9]{1,3}\.){3}[0-9]{1,3}|[0-9A-Fa-f]+|:)\](:[0-9]+)?/[redacted-ip]/g' \
+    -e ':m' -e 's/(^|[^0-9A-Fa-f:])(([0-9A-Fa-f]{1,4}:){1,7}:[0-9A-Fa-f:]*|::([0-9A-Fa-f:]*:)?|([0-9A-Fa-f]{1,4}:){3,7})([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?(%[A-Za-z0-9._-]+)?([^0-9A-Fa-f:]|$)/\1[redacted-ip]\9/g' -e 'tm' \
+    -e ':v' -e 's/(^|[^0-9A-Fa-f:])(([0-9A-Fa-f]{1,4}:){1,7}:[0-9A-Fa-f:]*|::[0-9A-Fa-f:]+|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4})(%[A-Za-z0-9._-]+)?([^0-9A-Fa-f:]|$)/\1[redacted-ip]\6/g' -e 'tv' \
     -e ':i' -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?([^0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-ip]\4/g' -e 'ti' \
     -e ':n' -e 's/(^|[^A-Za-z0-9.-])[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([Ll][Oo][Cc][Aa][Ll]|[Ll][Aa][Nn]|[Hh][Oo][Mm][Ee]\.[Aa][Rr][Pp][Aa]|[Tt][Ss]\.[Nn][Ee][Tt]|[Ii][Nn][Tt][Ee][Rr][Nn][Aa][Ll])(:[0-9]+)?([^A-Za-z0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-host]\5/g' -e 'tn' \
     -e ':s' -e 's/(^|[^A-Za-z0-9])R[0-9][A-Z0-9]{9}([^A-Za-z0-9]|$)/\1[redacted-serial]\2/g' -e 'ts' \
@@ -130,7 +131,7 @@ cmd_preflight() {
 
   ask "Why can the trial not safely proceed? (redacted before saving):"
   reason=$(redact_line "$(cat "$ANSWER")")
-  flunk "isolation: trial stopped safely (${reason:-sensitive material in reach})"
+  note_line "isolation: trial stopped safely (${reason:-sensitive material in reach})"
   record_results preflight STOPPED
   return 1
 }
@@ -151,6 +152,16 @@ cmd_install() {
   local rc=0 agy_path ver
   if [[ "$(id -u)" == 0 ]]; then
     flunk "user: root (run as normal node user, never root)"
+    record_results install
+    return 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    flunk "curl: not installed (apt-get install curl)"
+    record_results install
+    return 1
+  fi
+  if ! command -v "$PAGER_CMD" >/dev/null 2>&1; then
+    flunk "pager: $PAGER_CMD not found (apt-get install less)"
     record_results install
     return 1
   fi
@@ -215,6 +226,11 @@ cmd_install() {
 
 cmd_trial() {
   local agy_path rc=0 stage_failed detail out
+  if [[ "$(id -u)" == 0 ]]; then
+    flunk "user: root (run as normal node user, never root)"
+    record_results trial
+    return 1
+  fi
   if [[ ! -d "$TRIAL_DIR" ]]; then
     printf '%s does not exist. Run taba8-agy install first.\n' "$TRIAL_DIR" >&2
     return 1
@@ -293,7 +309,8 @@ cmd_verify_baseline() {
     flunk "node: failed without CLI"
   fi
 
-  scratch=$(mktemp -d)
+  scratch="$TMP_DIR/git-baseline"
+  mkdir -p "$scratch"
   if git init -q -b main "$scratch" &&
      git -C "$scratch" config user.name "Tab A8 baseline" &&
      git -C "$scratch" config user.email "baseline@tab-a8.invalid" &&
@@ -307,10 +324,10 @@ cmd_verify_baseline() {
   fi
   rm -rf "$scratch"
 
-  if command -v "$EDITOR_CMD" >/dev/null 2>&1; then
-    pass "editor: $(basename "$EDITOR_CMD") available without CLI"
+  if command -v "$EDITOR_CMD" >/dev/null 2>&1 && "$EDITOR_CMD" --version >/dev/null 2>&1; then
+    pass "editor: $(basename "$EDITOR_CMD") runs without CLI"
   else
-    flunk "editor: $EDITOR_CMD not found"
+    flunk "editor: $EDITOR_CMD failed to run"
   fi
 
   note_line "Remote alternative when PC is online: T3 Code (verified in docs/test-notes/issue-2.md). Antigravity CLI remains optional for real project work."

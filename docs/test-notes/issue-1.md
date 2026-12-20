@@ -22,7 +22,7 @@ Results for [issue #1](https://github.com/erroldee1984/TabA8project/issues/1), r
 | Auto-lock delay (seconds) | 5 |
 | Lock-screen private content | hidden |
 | Chrome | 159.0.8154.112 |
-| Android System WebView | 120.0.6099.193 |
+| Android System WebView | 159.0.8154.107 (updated from 120.0.6099.193 through its Play Store page, which search did not show) |
 | Play Store | 55.1.11-34 |
 | T3 client | app |
 | Reason for that client | not recorded |

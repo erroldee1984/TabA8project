@@ -22,10 +22,12 @@ NODE_MAJOR="${TABA8_NODE_MAJOR:-24}"
 EDITOR_CMD="${TABA8_EDITOR:-nano}"
 PROBE_URL="${TABA8_OFFLINE_PROBE:-https://github.com}"
 PROBE_TIMEOUT="${TABA8_PROBE_TIMEOUT:-5}"
+FETCH_TIMEOUT="${TABA8_FETCH_TIMEOUT:-120}"
 PORT="${TABA8_PORT:-3000}"
 PROJECT="${TABA8_NEXTJS_PROJECT:-$HOME/tab-a8-check}"
 RESULTS="${TABA8_NEXTJS_RESULTS:-$HOME/taba8-issue-4-results.md}"
 STATE="${TABA8_NEXTJS_STATE:-$HOME/.taba8-nextjs-state}"
+SERVER_RUN_FILE="${TABA8_NEXTJS_SERVER_RUN:-$HOME/.taba8-nextjs-server-run}"
 TRIES=3
 SEED_GREETING="Tab A8 ready."
 SEED_LABEL="offline OK"
@@ -123,15 +125,15 @@ pkg_version() {
 
 fetch_route() {
   local path="$1" out_file="$2" code
-  code=$(curl -sS --max-time 15 -o "$out_file" -w '%{http_code}' "http://127.0.0.1:${PORT}${path}" 2>/dev/null || printf '000')
-  printf '%s' "$code"
+  code=$(curl -sS --max-time "$FETCH_TIMEOUT" -o "$out_file" -w '%{http_code}' "http://127.0.0.1:${PORT}${path}" 2>/dev/null || true)
+  printf '%s' "${code:-000}"
 }
 
 check_api_route() {
-  local body_file="$TMP_DIR/api.body" code body label
+  local name="${1:-api}" body_file="$TMP_DIR/api.body" code body label
   code=$(fetch_route "/api/check" "$body_file")
   if [[ "$code" != "200" ]]; then
-    flunk "api: HTTP $code on /api/check"
+    flunk "$name: HTTP $code on /api/check"
     return 1
   fi
   body=$(cat "$body_file")
@@ -142,10 +144,10 @@ check_api_route() {
     } catch {}
   ' "$body" 2>/dev/null || true)
   if [[ "$label" == "$SEED_LABEL" ]]; then
-    pass "api: $label"
+    pass "$name: $label"
     return 0
   fi
-  flunk "api: unexpected payload [$body]"
+  flunk "$name: unexpected payload [$body]"
   return 1
 }
 
@@ -254,12 +256,13 @@ cmd_serve() {
     return 1
   fi
   cd "$PROJECT"
+  printf '%s-%s\n' "$(date +%s)" "$$" > "$SERVER_RUN_FILE"
   printf 'Starting Next.js Webpack dev server on http://127.0.0.1:%s\n' "$PORT"
   printf 'Stop with Ctrl+C when ready to test restart.\n'
 
+  trap '[[ -n "$child" ]] && { kill -TERM "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; }; exit 0' INT TERM
   NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$PORT" &
   child=$!
-  trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 0' INT TERM
   wait "$child" || rc=$?
   trap - INT TERM
 
@@ -276,8 +279,20 @@ cmd_serve() {
 }
 
 cmd_warm() {
-  local page_file="$TMP_DIR/page.body" code body
-  printf 'Warming routes on http://127.0.0.1:%s\n' "$PORT"
+  local rc=0 page_file="$TMP_DIR/page.body" code body
+  printf 'Checking online state and warming routes on http://127.0.0.1:%s\n' "$PORT"
+  online || rc=$?
+  if (( rc == 2 )); then
+    flunk "online: probe failed (check curl, probe URL and timeout; apt-get install curl)"
+    record_results "warm (online)"
+    return 1
+  elif (( rc != 0 )); then
+    flunk "online: network is offline (warm must run while online)"
+    record_results "warm (online)"
+    return 1
+  fi
+  pass "online: network up for warm"
+
   code=$(fetch_route "/" "$page_file")
   body=$(cat "$page_file" 2>/dev/null || true)
   if [[ "$code" == "200" && "$body" == *"$SEED_GREETING"* && "$body" == *"/api/check"* ]]; then
@@ -285,7 +300,7 @@ cmd_warm() {
   else
     flunk "page: HTTP $code on / (is taba8-nextjs serve running?)"
   fi
-  check_api_route || true
+  check_api_route api || true
   record_results "warm (online)"
   (( ! FAILED ))
 }
@@ -321,7 +336,7 @@ cmd_offline_check() {
     record_results offline-check
     return 1
   fi
-  if ! check_api_route; then
+  if ! check_api_route "api (offline)"; then
     record_results offline-check
     return 1
   fi
@@ -358,6 +373,15 @@ cmd_offline_check() {
   fi
   pass "reload: $msg"
 
+  ask "Refresh http://127.0.0.1:${PORT}/ in Chrome with Wi-Fi still off. Did you see the new text? [y/N]"
+  if [[ "$(cat "$ANSWER")" =~ ^[Yy] ]]; then
+    pass "chrome: reloaded offline"
+  else
+    flunk "chrome: browser reload not confirmed"
+    record_results offline-check
+    return 1
+  fi
+
   rc=0
   online || rc=$?
   if (( rc == 2 )); then
@@ -370,9 +394,14 @@ cmd_offline_check() {
     return 1
   fi
 
-  # Reset RESULT_LINES check for api after edit so both before/after are clear
-  check_api_route || true
-  printf 'greeting=%s\n' "$msg" > "$STATE"
+  if ! check_api_route "api (after edit)"; then
+    record_results offline-check
+    return 1
+  fi
+
+  local srv_run=""
+  [[ -f "$SERVER_RUN_FILE" ]] && srv_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+  printf 'greeting=%s\nserver_run=%s\n' "$msg" "$srv_run" > "$STATE"
   record_results offline-check
   if (( ! FAILED )); then
     printf 'Next: stop the dev server (Ctrl+C), start `taba8-nextjs serve` from a fresh session, then run `taba8-nextjs verify-restart`.\n'
@@ -383,7 +412,7 @@ cmd_offline_check() {
 state_get() { grep "^$1=" "$STATE" 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
 
 cmd_verify_restart() {
-  local want page_file="$TMP_DIR/page.body" code body
+  local want prev_run cur_run page_file="$TMP_DIR/page.body" code body
   if [[ ! -f "$STATE" ]]; then
     printf 'No saved state. Run taba8-nextjs offline-check first.\n' >&2
     return 1
@@ -394,6 +423,16 @@ cmd_verify_restart() {
     record_results verify-restart
     return 1
   fi
+  prev_run=$(state_get server_run)
+  cur_run=""
+  [[ -f "$SERVER_RUN_FILE" ]] && cur_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+  if [[ -n "$prev_run" && -n "$cur_run" && "$cur_run" == "$prev_run" ]]; then
+    flunk "restart: server was not restarted (stop serve with Ctrl+C and start a fresh session)"
+    record_results verify-restart
+    return 1
+  fi
+  pass "restart: fresh server session"
+
   code=$(fetch_route "/" "$page_file")
   body=$(cat "$page_file" 2>/dev/null || true)
   if [[ "$code" == "200" && "$body" == *"$want"* ]]; then
@@ -401,7 +440,7 @@ cmd_verify_restart() {
   else
     flunk "page: HTTP $code on / (expected [$want])"
   fi
-  check_api_route || true
+  check_api_route api || true
   record_results verify-restart
   if (( ! FAILED )); then
     printf 'Copy %s into docs/test-notes/issue-4.md (kept separate from the PC test).\n' "$RESULTS"

@@ -10,7 +10,6 @@ ok()   { PASS=$((PASS + 1)); printf '  ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf '  FAIL %s\n' "$1"; [[ -n "${2:-}" ]] && printf '       %s\n' "$2"; }
 eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else fail "$1" "expected [$3] got [$2]"; fi; }
 has()  { if [[ "$2" == *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] not in: ${2:0:400}"; fi; }
-lacks(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] unexpectedly present"; fi; }
 
 TMP=$(mktemp -d)
 BG_PIDS=()
@@ -86,6 +85,11 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url === '/api/check') {
+    if (fs.existsSync('fail-api')) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Simulated route error');
+      return;
+    }
     const db = new DatabaseSync('demo.sqlite');
     try {
       const row = db.prepare('SELECT label FROM demo WHERE id = 1').get();
@@ -150,8 +154,26 @@ export default function Page() {
 }
 JSEOF
 fi
+if [[ -n "${FAKE_BREAK_API_AFTER_EDIT:-}" ]]; then
+  : > "$(dirname "$target")/../fail-api"
+fi
 EOF
   chmod +x "$bin_dir/fake-editor"
+}
+
+start_server() {
+  local dir="$1" log="$2"
+  run_cmd "$dir" serve > "$log" 2>&1 &
+  LAST_SRV_PID=$!
+  BG_PIDS+=("$LAST_SRV_PID")
+  for _ in $(seq 1 50); do
+    if grep -q "Ready on http://127.0.0.1:$PORT" "$log" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  fail "server became ready on port $PORT" "$(cat "$log" 2>/dev/null || true)"
+  return 1
 }
 
 # Pick a free ephemeral loopback port for the fake Next server.
@@ -210,13 +232,20 @@ has "records npm install failure in results" "$(cat "$D_FAIL/taba8-issue-4-resul
 
 echo "serve, warm, offline-check, and verify-restart"
 PORT=$(free_port)
-run_cmd "$D1" serve > "$D1/serve.out" 2>&1 &
-SRV_PID=$!
-BG_PIDS+=("$SRV_PID")
-for _ in $(seq 1 50); do
-  grep -q "Ready on http://127.0.0.1:$PORT" "$D1/serve.out" 2>/dev/null && break
-  sleep 0.1
-done
+# When server is down, warm reports single HTTP 000 (not 000000)
+echo online > "$D1/net"
+out=$(run_cmd "$D1" warm 2>&1); rc=$?
+eq "warm fails when server is down" "$rc" "1"
+has "reports single HTTP 000 when unreachable" "$out" "HTTP 000 on /"
+if [[ "$out" != *"000000"* ]]; then ok "does not double 000 status"; else fail "does not double 000 status" "$out"; fi
+
+start_server "$D1" "$D1/serve.out"
+SRV_PID=$LAST_SRV_PID
+
+echo offline > "$D1/net"
+out=$(run_cmd "$D1" warm 2>&1); rc=$?
+eq "warm fails when offline" "$rc" "1"
+has "warm explains online requirement" "$out" "offline"
 
 echo online > "$D1/net"
 out=$(run_cmd "$D1" warm 2>&1); rc=$?
@@ -225,35 +254,49 @@ has "warm checks home page" "$out" "PASS page: HTTP 200"
 has "warm checks sqlite route" "$out" "PASS api: offline OK"
 has "records warm pass in results" "$(cat "$D1/taba8-issue-4-results.md")" "## warm (online): PASS"
 
-# Offline check must fail while still online
+# Offline check must fail while still online or with broken probe
 out=$(printf '\n\n\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
 eq "offline-check fails while online" "$rc" "1"
 has "says network is still up" "$out" "still online"
 
-# Offline check passes when offline and greeting is edited
+echo broken > "$D1/net"
+out=$(printf '\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails on broken curl probe" "$rc" "1"
+has "reports probe failure" "$out" "probe failed"
+
+# Post-edit API failure must NOT write state
 echo offline > "$D1/net"
-out=$(printf '\nEdited offline on Tab A8\n' | FAKE_EDIT_TEXT="Edited offline on Tab A8" run_cmd "$D1" offline-check 2>&1); rc=$?
+out=$(printf '\nBroken api edit\ny\n' | FAKE_EDIT_TEXT="Broken api edit" FAKE_BREAK_API_AFTER_EDIT=1 run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails when post-edit api fails" "$rc" "1"
+eq "does not save state when post-edit api fails" "$([[ ! -f "$D1/.taba8-nextjs-state" ]] && echo clean)" "clean"
+rm -f "$D1/tab-a8-check/fail-api"
+
+# Offline check passes when offline, greeting is edited, and Chrome reload confirmed
+echo offline > "$D1/net"
+out=$(printf '\nEdited offline on Tab A8\ny\n' | FAKE_EDIT_TEXT="Edited offline on Tab A8" run_cmd "$D1" offline-check 2>&1); rc=$?
 eq "offline-check succeeds with offline edit" "$rc" "0"
 has "verifies offline state" "$out" "PASS offline: no network during the edit"
 has "verifies updated greeting on reload" "$out" "PASS reload: Edited offline on Tab A8"
-has "verifies sqlite route still works offline" "$out" "PASS api: offline OK"
+has "verifies Chrome reload confirmation" "$out" "PASS chrome: reloaded offline"
+has "verifies sqlite route still works offline" "$out" "PASS api (after edit): offline OK"
 has "records offline-check pass" "$(cat "$D1/taba8-issue-4-results.md")" "## offline-check: PASS"
+
+# verify-restart must fail if server was NOT restarted
+out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
+eq "verify-restart fails before server restart" "$rc" "1"
+has "explains server was not restarted" "$out" "not restarted"
 
 # Stop and restart server, then run verify-restart
 kill -TERM "$SRV_PID"
 wait "$SRV_PID" 2>/dev/null || true
 
 PORT=$(free_port)
-run_cmd "$D1" serve > "$D1/serve2.out" 2>&1 &
-SRV_PID2=$!
-BG_PIDS+=("$SRV_PID2")
-for _ in $(seq 1 50); do
-  grep -q "Ready on http://127.0.0.1:$PORT" "$D1/serve2.out" 2>/dev/null && break
-  sleep 0.1
-done
+start_server "$D1" "$D1/serve2.out"
+SRV_PID2=$LAST_SRV_PID
 
 out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
 eq "verify-restart succeeds after restart" "$rc" "0"
+has "verifies server was restarted" "$out" "PASS restart: fresh server session"
 has "verifies edited greeting survived restart" "$out" "PASS page: Edited offline on Tab A8"
 has "verifies sqlite route survived restart" "$out" "PASS api: offline OK"
 has "records verify-restart pass" "$(cat "$D1/taba8-issue-4-results.md")" "## verify-restart: PASS"

@@ -9,7 +9,7 @@
 # install sets up:
 #   - the Termux packages proot-distro, git, nano, curl
 #   - a PRoot-Distro guest "webdev" from the official node:24-bookworm-slim image
-#   - taba8-check (workspace-check.sh) inside the guest, plus a Termux copy for the fallback
+#   - taba8-check (workspace-check.sh) and taba8-nextjs (nextjs-sqlite-check.sh) inside the guest, plus a Termux copy of taba8-check for the fallback
 #   - a `webdev` command that logs in to the guest as the normal node user
 
 set -euo pipefail

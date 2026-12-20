@@ -66,6 +66,8 @@ has "flags missing host mode" "$md" "host mode"
 has "flags host not staying up during test" "$md" "host did not stay awake"
 has "flags missing network transition and reconnect result" "$md" "network transition was not recorded"
 has "flags port forwarding not ruled out" "$md" "public port forwarding was not ruled out"
+has "records unconfirmed port forwarding" "$md" "| Public port forwarding used | unconfirmed |"
+lacks "does not claim port forwarding was used" "$md" "| Public port forwarding used | yes |"
 has "marks overall result not yet passing" "$md" "**Result:** not yet passing"
 lacks "redacts IPv4 from notes" "$md" "192.168.1.42"
 lacks "redacts tailnet host from notes" "$md" "my-pc.tail1234.ts.net"
@@ -106,6 +108,67 @@ md=$(cat "$TMP/dying.md" 2>/dev/null)
 has "records server stopped unexpectedly" "$md" "| Preview server check | loopback server stopped unexpectedly |"
 has "fails crit_reconnect when managed server stopped" "$md" "managed loopback preview server stopped or restarted"
 has "does not pass overall when managed server stopped" "$md" "**Result:** not yet passing"
+
+echo "pre-test power setting unconfirmed but host stayed awake during test"
+run host_awake_split \
+  "" \
+  "service" y n y \
+  "app" y y y y \
+  n y y \
+  "" y "home Wi-Fi -> phone hotspot (mobile data)" "5 minutes" "same thread resumed" y y \
+  n
+rc=$?
+if (( rc == 0 )); then ok "host_awake_split exits 0"; else fail "host_awake_split exits 0" "rc=$rc; $(tail -8 "$TMP/host_awake_split.out")"; fi
+md=$(cat "$TMP/host_awake_split.md" 2>/dev/null)
+has "records host stayed awake yes" "$md" "| Host stayed awake | yes |"
+has "flags unconfirmed sleep/power settings" "$md" "host sleep/power settings were not confirmed configured"
+lacks "does not contradict host stayed awake" "$md" "host staying awake was not confirmed"
+
+echo "signal cleanup stops managed preview server and deletes log"
+check_signal() {
+  local name="$1" sig="$2" expected_rc="$3"
+  local fifo="$TMP/$name.fifo" sdir="$TMP/$name.tmp"
+  mkfifo "$fifo"; mkdir -p "$sdir"
+  set -m
+  env PATH="$TMP/bin:$PATH" TMPDIR="$sdir" \
+    NOTES_STATE="$TMP/$name.state" NOTES_FILE="$TMP/$name.md" \
+    bash "$WIZARD" < "$fifo" > "$TMP/$name.out" 2>&1 &
+  local wpid=$!
+  set +m
+  exec 3>"$fifo"
+  printf '%s\n' \
+    "" \
+    "service" y y y \
+    "app" y y y y \
+    y >&3
+  local url=""
+  for _ in $(seq 1 50); do
+    url=$(sed -nE 's/.*(http:\/\/127\.0\.0\.1:[0-9]+).*/\1/p' "$TMP/$name.out" | head -n1)
+    [[ -n "$url" ]] && break
+    sleep 0.1
+  done
+  if [[ -z "$url" ]]; then
+    exec 3>&-
+    kill "$wpid" 2>/dev/null || true
+    wait "$wpid" 2>/dev/null || true
+    fail "$name started managed server" "$(cat "$TMP/$name.out")"
+    return
+  fi
+  kill "-$sig" "$wpid" 2>/dev/null || true
+  wait "$wpid"; local rc=$?
+  exec 3>&-
+  if [[ "$rc" == "$expected_rc" ]]; then ok "$name exits $expected_rc on SIG$sig"; else fail "$name exits $expected_rc on SIG$sig" "got rc=$rc"; fi
+  if curl -fsS "$url/health" >/dev/null 2>&1; then
+    fail "$name stops managed preview server" "$url still responding"
+  else
+    ok "$name stops managed preview server"
+  fi
+  local leftover
+  leftover=$(ls -A "$sdir")
+  if [[ -z "$leftover" ]]; then ok "$name deletes preview server log"; else fail "$name deletes preview server log" "leftover: $leftover"; fi
+}
+check_signal sigterm TERM 143
+check_signal sigint INT 130
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

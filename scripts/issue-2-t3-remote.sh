@@ -213,6 +213,8 @@ _cleanup_server() {
   SERVER_LOG=""
 }
 trap _cleanup_server EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 _json_field() {
   node -e 'const d = JSON.parse(process.argv[1]); const v = d[process.argv[2]]; process.stdout.write(v === undefined ? "" : String(v));' "$1" "$2" 2>/dev/null || true
@@ -326,20 +328,20 @@ if confirm "Is 'Require approval for new devices' turned on?"; then
 else
   remote_notes_set approval_required no
 fi
-if confirm "Have you verified the host stays awake and keeps running during the test?"; then
-  remote_notes_set host_awake yes
+if confirm "Are sleep/power settings configured to keep the host awake during the test?"; then
+  remote_notes_set host_power_configured yes
 else
-  remote_notes_set host_awake no
+  remote_notes_set host_power_configured no
 fi
-verdict crit_host "Is T3 Connect enabled on the host with approval required and the host awake?"
+verdict crit_host "Is T3 Connect enabled on the host with approval required and sleep/power settings configured?"
 if [[ -z "$(remote_notes_get host_mode)" ]]; then
   _fail_note crit_host "host mode (service or desktop window) was not recorded"
 fi
 if [[ "$(remote_notes_get approval_required)" != yes ]]; then
   _fail_note crit_host "device approval was not confirmed on"
 fi
-if [[ "$(remote_notes_get host_awake)" != yes ]]; then
-  _fail_note crit_host "host staying awake was not confirmed"
+if [[ "$(remote_notes_get host_power_configured)" != yes ]]; then
+  _fail_note crit_host "host sleep/power settings were not confirmed configured"
 fi
 
 stage "Sign in and approve the tablet"
@@ -391,7 +393,7 @@ note "Directly typing 127.0.0.1 in tablet Chrome reaches the tablet, not the PC.
 if confirm "Did you confirm no public router port forwarding is used?"; then
   remote_notes_set port_forwarding_used no
 else
-  remote_notes_set port_forwarding_used yes
+  remote_notes_set port_forwarding_used unconfirmed
 fi
 verdict crit_home_preview "Could the tablet interact with the thread and open the host preview on home Wi-Fi?"
 if [[ "$(remote_notes_get port_forwarding_used)" != no ]]; then

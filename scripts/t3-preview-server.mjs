@@ -69,6 +69,7 @@ function renderHtml(state) {
     dt { font-weight: 600; }
     dd { margin: 0; font-family: ui-monospace, monospace; }
     button { font-size: 1rem; padding: 0.6rem 1.1rem; cursor: pointer; }
+    #ping-status { margin-left: 0.6rem; color: #b42318; font-size: 0.9rem; }
   </style>
 </head>
 <body>
@@ -80,16 +81,25 @@ function renderHtml(state) {
     <dt>Heartbeat ticks</dt><dd id="ticks">${state.ticks}</dd>
     <dt>Pings</dt><dd id="pings">${state.pings}</dd>
   </dl>
-  <p><button id="ping-btn" type="button">Send ping</button></p>
+  <p><button id="ping-btn" type="button">Send ping</button><span id="ping-status" role="status" aria-live="polite"></span></p>
   <script>
     const btn = document.getElementById('ping-btn');
+    const status = document.getElementById('ping-status');
     btn.addEventListener('click', async () => {
-      const res = await fetch('/ping', { method: 'POST' });
-      const data = await res.json();
-      document.getElementById('started').textContent = data.startedAt;
-      document.getElementById('uptime').textContent = data.uptimeSeconds;
-      document.getElementById('ticks').textContent = data.ticks;
-      document.getElementById('pings').textContent = data.pings;
+      status.textContent = '';
+      try {
+        const res = await fetch('/ping', { method: 'POST' });
+        if (!res.ok) {
+          throw new Error('HTTP ' + res.status);
+        }
+        const data = await res.json();
+        document.getElementById('started').textContent = data.startedAt;
+        document.getElementById('uptime').textContent = data.uptimeSeconds;
+        document.getElementById('ticks').textContent = data.ticks;
+        document.getElementById('pings').textContent = data.pings;
+      } catch (err) {
+        status.textContent = 'Ping failed (' + (err && err.message ? err.message : 'network error') + ').';
+      }
     });
   </script>
 </body>

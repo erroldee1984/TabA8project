@@ -61,6 +61,85 @@ eq "GET / returns 200" "$rc" "0"
 has "GET / shows preview title" "$html" "Tab A8 Remote Preview Check"
 has "GET / shows ping button" "$html" "/ping"
 
+ping_client_out=$(node -e '
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const html = process.argv[1];
+const match = html.match(/<script>([\s\S]*?)<\/script>/);
+assert.ok(match, "missing script tag");
+assert.ok(html.includes("id=\"ping-status\""), "missing ping-status element");
+
+function makeEl() {
+  return {
+    textContent: "",
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+  };
+}
+
+const els = {
+  "ping-btn": makeEl(),
+  "ping-status": makeEl(),
+  started: makeEl(),
+  uptime: makeEl(),
+  ticks: makeEl(),
+  pings: makeEl(),
+};
+
+let fetchImpl;
+const unhandled = [];
+process.on("unhandledRejection", (e) => unhandled.push(e));
+
+vm.runInNewContext(match[1], {
+  document: { getElementById: (id) => els[id] },
+  fetch: (...args) => fetchImpl(...args),
+  Error,
+});
+
+(async () => {
+  fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ startedAt: "t0", uptimeSeconds: 12, ticks: 12, pings: 3 }),
+  });
+  await els["ping-btn"].listeners.click();
+  assert.equal(els.pings.textContent, 3);
+  assert.equal(els["ping-status"].textContent, "");
+
+  fetchImpl = async () => ({ ok: false, status: 502, json: async () => ({}) });
+  await els["ping-btn"].listeners.click();
+  assert.match(els["ping-status"].textContent, /Ping failed.*502/);
+
+  fetchImpl = async () => { throw new Error("offline"); };
+  await els["ping-btn"].listeners.click();
+  assert.match(els["ping-status"].textContent, /Ping failed.*offline/);
+
+  fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => { throw new Error("bad json"); },
+  });
+  await els["ping-btn"].listeners.click();
+  assert.match(els["ping-status"].textContent, /Ping failed.*bad json/);
+
+  fetchImpl = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ startedAt: "t0", uptimeSeconds: 20, ticks: 20, pings: 4 }),
+  });
+  await els["ping-btn"].listeners.click();
+  assert.equal(els.pings.textContent, 4);
+  assert.equal(els["ping-status"].textContent, "");
+
+  assert.equal(unhandled.length, 0);
+  process.stdout.write("ok");
+})().catch((err) => {
+  process.stderr.write(err.stack || String(err));
+  process.exit(1);
+});
+' "$html" 2>&1)
+eq "ping client handles success and errors inline" "$ping_client_out" "ok"
+
 health1=$(curl -fsS "$URL/health")
 rc=$?
 eq "GET /health returns 200" "$rc" "0"

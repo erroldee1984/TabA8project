@@ -250,13 +250,15 @@ EOF
 }
 
 cmd_serve() {
-  local rc=0 child=""
+  local rc=0 child="" prev_run="" run_id cur_marker=""
   if [[ ! -x "$PROJECT/node_modules/.bin/next" ]]; then
     printf '%s is not set up. Run taba8-nextjs setup first.\n' "$PROJECT" >&2
     return 1
   fi
   cd "$PROJECT"
-  printf '%s-%s\n' "$(date +%s)" "$$" > "$SERVER_RUN_FILE"
+  [[ -f "$SERVER_RUN_FILE" ]] && prev_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+  run_id="$(date +%s)-$$"
+  printf '%s\n' "$run_id" > "$SERVER_RUN_FILE"
   printf 'Starting Next.js Webpack dev server on http://127.0.0.1:%s\n' "$PORT"
   printf 'Stop with Ctrl+C when ready to test restart.\n'
 
@@ -267,6 +269,14 @@ cmd_serve() {
   trap - INT TERM
 
   if (( rc != 0 && rc != 130 && rc != 143 )); then
+    [[ -f "$SERVER_RUN_FILE" ]] && cur_marker=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+    if [[ "$cur_marker" == "$run_id" ]]; then
+      if [[ -n "$prev_run" ]]; then
+        printf '%s\n' "$prev_run" > "$SERVER_RUN_FILE"
+      else
+        rm -f "$SERVER_RUN_FILE"
+      fi
+    fi
     if (( rc == 137 )); then
       flunk "serve: dev server exited 137 (SIGKILL / possible memory limit)"
     else
@@ -306,7 +316,7 @@ cmd_warm() {
 }
 
 cmd_offline_check() {
-  local i rc msg page_file="$TMP_DIR/page.body" code body
+  local i rc msg page_file="$TMP_DIR/page.body" code body initial_body=""
   printf 'Checking offline state\n'
   for (( i = 1; i <= TRIES; i++ )); do
     ask "Turn off Wi-Fi and mobile data on the tablet, then press Enter."
@@ -331,6 +341,7 @@ cmd_offline_check() {
   body=$(cat "$page_file" 2>/dev/null || true)
   if [[ "$code" == "200" && "$body" == *"/api/check"* ]]; then
     pass "offline page: HTTP 200"
+    initial_body="$body"
   else
     flunk "offline page: HTTP $code on / (is taba8-nextjs serve running?)"
     record_results offline-check
@@ -344,10 +355,10 @@ cmd_offline_check() {
   for (( i = 1; i <= TRIES; i++ )); do
     ask "Type the new greeting you'll put in app/page.js (no quotes, backslashes, <, >, { or }):"
     msg=$(cat "$ANSWER")
-    if [[ -n "$msg" && "$msg" != "$SEED_GREETING" && "$msg" != *"'"* && "$msg" != *'"'* && "$msg" != *\\* && "$msg" != *'<'* && "$msg" != *'>'* && "$msg" != *'{'* && "$msg" != *'}'* ]]; then
+    if [[ -n "$msg" && "$msg" != "$SEED_GREETING" && "$initial_body" != *"$msg"* && "$msg" != *"'"* && "$msg" != *'"'* && "$msg" != *\\* && "$msg" != *'<'* && "$msg" != *'>'* && "$msg" != *'{'* && "$msg" != *'}'* ]]; then
       break
     fi
-    printf '  Use a plain greeting that differs from [%s].\n' "$SEED_GREETING"
+    printf '  Use a plain greeting that differs from [%s] and does not already appear on /.\n' "$SEED_GREETING"
   done
   if (( i > TRIES )); then
     flunk "edit: no usable greeting entered"
@@ -426,7 +437,12 @@ cmd_verify_restart() {
   prev_run=$(state_get server_run)
   cur_run=""
   [[ -f "$SERVER_RUN_FILE" ]] && cur_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
-  if [[ -n "$prev_run" && -n "$cur_run" && "$cur_run" == "$prev_run" ]]; then
+  if [[ -z "$prev_run" || -z "$cur_run" ]]; then
+    flunk "restart: server run marker missing (run taba8-nextjs serve before offline-check and restart it before verify-restart)"
+    record_results verify-restart
+    return 1
+  fi
+  if [[ "$cur_run" == "$prev_run" ]]; then
     flunk "restart: server was not restarted (stop serve with Ctrl+C and start a fresh session)"
     record_results verify-restart
     return 1

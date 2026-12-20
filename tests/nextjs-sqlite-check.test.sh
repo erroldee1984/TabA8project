@@ -264,6 +264,13 @@ out=$(printf '\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
 eq "offline-check fails on broken curl probe" "$rc" "1"
 has "reports probe failure" "$out" "probe failed"
 
+# Greetings already present in pre-edit / HTML must be rejected
+echo offline > "$D1/net"
+out=$(printf '\nTab A8\nready\nRead SQLite\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check rejects substrings of pre-edit page" "$rc" "1"
+has "reports no usable greeting entered" "$out" "no usable greeting entered"
+eq "does not save state on rejected greeting substrings" "$([[ ! -f "$D1/.taba8-nextjs-state" ]] && echo clean)" "clean"
+
 # Post-edit API failure must NOT write state
 echo offline > "$D1/net"
 out=$(printf '\nBroken api edit\ny\n' | FAKE_EDIT_TEXT="Broken api edit" FAKE_BREAK_API_AFTER_EDIT=1 run_cmd "$D1" offline-check 2>&1); rc=$?
@@ -285,6 +292,29 @@ has "records offline-check pass" "$(cat "$D1/taba8-issue-4-results.md")" "## off
 out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
 eq "verify-restart fails before server restart" "$rc" "1"
 has "explains server was not restarted" "$out" "not restarted"
+
+# Failed second serve must restore the previous marker so verify-restart still fails
+saved_marker=$(cat "$D1/.taba8-nextjs-server-run")
+out=$(FAKE_NEXT_EXIT=1 FAKE_NEXT_ERR="EADDRINUSE" run_cmd "$D1" serve 2>&1); rc=$?
+eq "second serve fails when next exits non-zero" "$rc" "1"
+eq "failed second serve preserves previous marker" "$(cat "$D1/.taba8-nextjs-server-run")" "$saved_marker"
+out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
+eq "verify-restart still fails after failed second serve" "$rc" "1"
+has "still explains server was not restarted" "$out" "not restarted"
+
+# verify-restart must fail when current or saved server-run marker is missing
+rm -f "$D1/.taba8-nextjs-server-run"
+out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
+eq "verify-restart fails when current marker is missing" "$rc" "1"
+has "reports missing marker for current session" "$out" "marker missing"
+printf '%s\n' "$saved_marker" > "$D1/.taba8-nextjs-server-run"
+
+saved_state=$(cat "$D1/.taba8-nextjs-state")
+printf 'greeting=Edited offline on Tab A8\nserver_run=\n' > "$D1/.taba8-nextjs-state"
+out=$(run_cmd "$D1" verify-restart 2>&1); rc=$?
+eq "verify-restart fails when saved marker is empty" "$rc" "1"
+has "reports missing marker for saved session" "$out" "marker missing"
+printf '%s\n' "$saved_state" > "$D1/.taba8-nextjs-state"
 
 # Stop and restart server, then run verify-restart
 kill -TERM "$SRV_PID"
@@ -309,6 +339,12 @@ out=$(FAKE_NEXT_EXIT=137 FAKE_NEXT_ERR="Killed" run_cmd "$D1" serve 2>&1); rc=$?
 eq "serve returns non-zero on signal 9" "$rc" "137"
 has "records signal 9 in results" "$(cat "$D1/taba8-issue-4-results.md")" "exited 137"
 has "notes SIGKILL / memory limit" "$(cat "$D1/taba8-issue-4-results.md")" "SIGKILL"
+
+D_NOMARK="$TMP/dnomark"; mkdir -p "$D_NOMARK/tab-a8-check"
+cp -R "$D1/tab-a8-check/node_modules" "$D_NOMARK/tab-a8-check/node_modules"
+out=$(FAKE_NEXT_EXIT=137 FAKE_NEXT_ERR="Killed" run_cmd "$D_NOMARK" serve 2>&1); rc=$?
+eq "serve with no prior marker returns non-zero on signal 9" "$rc" "137"
+eq "failed serve with no prior marker leaves no marker file" "$([[ ! -e "$D_NOMARK/.taba8-nextjs-server-run" ]] && echo clean)" "clean"
 
 echo "usage"
 out=$(run_cmd "$D1" bogus 2>&1); rc=$?

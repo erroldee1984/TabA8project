@@ -316,7 +316,7 @@ cmd_warm() {
 }
 
 cmd_offline_check() {
-  local i rc msg page_file="$TMP_DIR/page.body" code body initial_body=""
+  local i rc msg page_file="$TMP_DIR/page.body" code body initial_body="" srv_run=""
   printf 'Checking offline state\n'
   for (( i = 1; i <= TRIES; i++ )); do
     ask "Turn off Wi-Fi and mobile data on the tablet, then press Enter."
@@ -348,6 +348,12 @@ cmd_offline_check() {
     return 1
   fi
   if ! check_api_route "api (offline)"; then
+    record_results offline-check
+    return 1
+  fi
+  [[ -f "$SERVER_RUN_FILE" ]] && srv_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+  if [[ -z "$srv_run" ]]; then
+    flunk "server: run marker missing (start the dev server with taba8-nextjs serve)"
     record_results offline-check
     return 1
   fi
@@ -410,8 +416,13 @@ cmd_offline_check() {
     return 1
   fi
 
-  local srv_run=""
+  srv_run=""
   [[ -f "$SERVER_RUN_FILE" ]] && srv_run=$(cat "$SERVER_RUN_FILE" 2>/dev/null || true)
+  if [[ -z "$srv_run" ]]; then
+    flunk "server: run marker missing (start the dev server with taba8-nextjs serve)"
+    record_results offline-check
+    return 1
+  fi
   printf 'greeting=%s\nserver_run=%s\n' "$msg" "$srv_run" > "$STATE"
   record_results offline-check
   if (( ! FAILED )); then

@@ -157,6 +157,9 @@ fi
 if [[ -n "${FAKE_BREAK_API_AFTER_EDIT:-}" ]]; then
   : > "$(dirname "$target")/../fail-api"
 fi
+if [[ -n "${FAKE_REMOVE_MARKER_AFTER_EDIT:-}" ]]; then
+  rm -f "$FAKE_REMOVE_MARKER_AFTER_EDIT"
+fi
 EOF
   chmod +x "$bin_dir/fake-editor"
 }
@@ -263,6 +266,33 @@ echo broken > "$D1/net"
 out=$(printf '\n' | run_cmd "$D1" offline-check 2>&1); rc=$?
 eq "offline-check fails on broken curl probe" "$rc" "1"
 has "reports probe failure" "$out" "probe failed"
+
+# Missing or empty server-run marker must fail offline-check before prompting or saving state
+echo offline > "$D1/net"
+orig_marker=$(cat "$D1/.taba8-nextjs-server-run")
+rm -f "$D1/.taba8-nextjs-server-run"
+out=$(printf '\nShould not edit\ny\n' | FAKE_EDIT_TEXT="Should not edit" run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails when server-run marker is missing" "$rc" "1"
+has "explains how to start server with serve" "$out" "taba8-nextjs serve"
+has "reports server run marker missing before edit" "$out" "run marker missing"
+if [[ "$out" != *"Opening "* ]]; then ok "offline-check fails before opening editor when marker is missing"; else fail "offline-check fails before opening editor when marker is missing" "$out"; fi
+eq "does not save state when server-run marker is missing" "$([[ ! -f "$D1/.taba8-nextjs-state" ]] && echo clean)" "clean"
+
+: > "$D1/.taba8-nextjs-server-run"
+out=$(printf '\nShould not edit\ny\n' | FAKE_EDIT_TEXT="Should not edit" run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails when server-run marker is empty" "$rc" "1"
+has "reports server run marker missing for empty file" "$out" "run marker missing"
+eq "does not save state when server-run marker is empty" "$([[ ! -f "$D1/.taba8-nextjs-state" ]] && echo clean)" "clean"
+printf '%s\n' "$orig_marker" > "$D1/.taba8-nextjs-server-run"
+
+orig_page=$(cat "$D1/tab-a8-check/app/page.js")
+out=$(printf '\nMarker lost mid-edit\ny\n' | FAKE_EDIT_TEXT="Marker lost mid-edit" FAKE_REMOVE_MARKER_AFTER_EDIT="$D1/.taba8-nextjs-server-run" run_cmd "$D1" offline-check 2>&1); rc=$?
+eq "offline-check fails when marker disappears during edit" "$rc" "1"
+has "reports server run marker missing before saving state" "$out" "run marker missing"
+has "explains serve requirement before saving state" "$out" "taba8-nextjs serve"
+eq "does not save state when marker disappears during edit" "$([[ ! -f "$D1/.taba8-nextjs-state" ]] && echo clean)" "clean"
+printf '%s\n' "$orig_marker" > "$D1/.taba8-nextjs-server-run"
+printf '%s\n' "$orig_page" > "$D1/tab-a8-check/app/page.js"
 
 # Greetings already present in pre-edit / HTML must be rejected
 echo offline > "$D1/net"

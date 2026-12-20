@@ -195,7 +195,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/remote-notes.sh
 source "$REPO_ROOT/scripts/lib/remote-notes.sh"
 NOTES_FILE="${NOTES_FILE:-$REPO_ROOT/docs/test-notes/issue-2.md}"
-PREVIEW_SERVER="$REPO_ROOT/scripts/t3-preview-server.mjs"
+PREVIEW_SERVER="${PREVIEW_SERVER:-$REPO_ROOT/scripts/t3-preview-server.mjs}"
 
 SERVER_MANAGED=0
 SERVER_PID=""
@@ -332,6 +332,9 @@ else
   remote_notes_set host_awake no
 fi
 verdict crit_host "Is T3 Connect enabled on the host with approval required and the host awake?"
+if [[ -z "$(remote_notes_get host_mode)" ]]; then
+  _fail_note crit_host "host mode (service or desktop window) was not recorded"
+fi
 if [[ "$(remote_notes_get approval_required)" != yes ]]; then
   _fail_note crit_host "device approval was not confirmed on"
 fi
@@ -400,8 +403,17 @@ step "Disconnect your phone from home Wi-Fi so its hotspot uses mobile data."
 step "Connect the Tab A8 to the phone hotspot."
 step "Lock the Tab A8 for at least 5 minutes."
 pause "Press Enter once you have waited 5+ minutes and reopened the same thread and preview."
-step "Confirm the original task kept running, the preview reconnected and no duplicate task started."
-_check_preview_server || true
+step "Confirm the host stayed awake, the original task kept running, the preview reconnected and no duplicate task started."
+server_ok=1
+if ! _check_preview_server; then
+  server_ok=0
+fi
+if confirm "Did the host stay awake and its T3 service or desktop window stay running during the test?"; then
+  remote_notes_set host_awake yes
+else
+  remote_notes_set host_awake no
+  _fail_note crit_host "host did not stay awake or running during the test"
+fi
 record network_transition "Network transition tested (e.g. home Wi-Fi -> phone hotspot (mobile data)):"
 record lock_duration "How long was the tablet locked? (e.g. 5 minutes):"
 record reconnect_result "Reconnect result (e.g. same thread and preview resumed; no duplicate task):"
@@ -411,6 +423,9 @@ else
   remote_notes_set no_duplicate no
 fi
 verdict crit_reconnect "Did the hotspot switch, 5-minute lock, thread reconnect and preview reconnect all succeed?"
+if (( ! server_ok )); then
+  _fail_note crit_reconnect "managed loopback preview server stopped or restarted"
+fi
 if [[ "$(remote_notes_get no_duplicate)" != yes ]]; then
   _fail_note crit_reconnect "original task continuity / no duplicate was not confirmed"
 fi

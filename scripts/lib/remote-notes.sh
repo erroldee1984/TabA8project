@@ -12,13 +12,13 @@
 # Dates, version numbers, durations and the SM-X200 model survive.
 redact_remote() {
   printf '%s' "$1" | sed -E \
-    -e 's#(https?|wss?)://[^[:space:]]*[^[:space:].,;)]#[redacted-url]#g' \
+    -e 's#([Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?)://[^[:space:]]*[^[:space:].,;)]#[redacted-url]#g' \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \
     -e ':u' -e 's/(^|[^0-9A-Fa-f-])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}([^0-9A-Fa-f-]|$)/\1[redacted-id]\2/g' -e 'tu' \
-    -e 's/\[[0-9A-Fa-f:]+\](:[0-9]+)?/[redacted-ip]/g' \
+    -e 's/\[[0-9A-Fa-f]*:[0-9A-Fa-f:]+\](:[0-9]+)?/[redacted-ip]/g' \
     -e ':v' -e 's/(^|[^0-9A-Fa-f:])(([0-9A-Fa-f]{1,4}:){1,7}:[0-9A-Fa-f:]*|::[0-9A-Fa-f:]+|([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4})(%[A-Za-z0-9._-]+)?([^0-9A-Fa-f:]|$)/\1[redacted-ip]\6/g' -e 'tv' \
     -e ':i' -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?([^0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-ip]\4/g' -e 'ti' \
-    -e ':n' -e 's/(^|[^A-Za-z0-9.-])[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.(local|lan|home\.arpa|ts\.net|internal)(:[0-9]+)?([^A-Za-z0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-host]\5/g' -e 'tn' \
+    -e ':n' -e 's/(^|[^A-Za-z0-9.-])[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.([Ll][Oo][Cc][Aa][Ll]|[Ll][Aa][Nn]|[Hh][Oo][Mm][Ee]\.[Aa][Rr][Pp][Aa]|[Tt][Ss]\.[Nn][Ee][Tt]|[Ii][Nn][Tt][Ee][Rr][Nn][Aa][Ll])(:[0-9]+)?([^A-Za-z0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-host]\5/g' -e 'tn' \
     -e ':s' -e 's/(^|[^A-Za-z0-9])R[0-9][A-Z0-9]{9}([^A-Za-z0-9]|$)/\1[redacted-serial]\2/g' -e 'ts' \
     -e ':h' -e 's/(^|[^A-Za-z0-9])[A-Z0-9]{3,}(-[A-Z0-9]{3,})+([^A-Za-z0-9]|$)/\1[redacted-code]\3/g' -e 'th' \
     -e ':c' -e 's/(^|[^A-Za-z0-9.])[0-9]{6,}([^A-Za-z0-9.]|\.[^A-Za-z0-9]|\.$|$)/\1[redacted-code]\2/g' -e 'tc'
@@ -59,17 +59,12 @@ _trim_lower() {
 # remote_record_reasons prints one line per missing required summary field.
 # No output means the recorded-notes criterion passes.
 remote_record_reasons() {
-  local client reason transition reconnect
+  local client transition reconnect
   client=$(_trim_lower "$(remote_notes_get t3_client)")
-  reason=$(remote_notes_get t3_reason)
   transition=$(remote_notes_get network_transition)
   reconnect=$(remote_notes_get reconnect_result)
 
-  if [[ -z "$client" ]]; then
-    echo "T3 client used was not recorded"
-  elif [[ "$client" == browser* && -z "$reason" ]]; then
-    echo "browser client used without recording why"
-  fi
+  [[ -n "$client" ]] || echo "T3 client used was not recorded"
   [[ -n "$transition" ]] || echo "network transition was not recorded"
   [[ -n "$reconnect" ]] || echo "reconnect result was not recorded"
   return 0

@@ -17,6 +17,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
 echo "redact_remote"
 eq "masks https pairing links" "$(redact_remote 'opened https://app.t3.codes/pair?code=ABCD-EFGH&token=secret123 ok')" 'opened [redacted-url] ok'
+eq "masks uppercase HTTPS pairing links" "$(redact_remote 'opened HTTPS://app.t3.codes/pair?code=123456 ok')" 'opened [redacted-url] ok'
 eq "masks http preview URLs at sentence end" "$(redact_remote 'preview at http://127.0.0.1:41234/health.')" 'preview at [redacted-url].'
 eq "masks wss URLs" "$(redact_remote 'socket wss://relay.t3.codes/v1/abc123')" 'socket [redacted-url]'
 eq "masks email addresses" "$(redact_remote 'signed in as dev+test@example.com')" 'signed in as [redacted-email]'
@@ -24,8 +25,10 @@ eq "masks lowercase UUIDs" "$(redact_remote 'thread afc8abb8-3f25-4cb9-bbb8-ffcd
 eq "masks adjacent UUIDs" "$(redact_remote 'afc8abb8-3f25-4cb9-bbb8-ffcd2c33d329 11111111-2222-3333-4444-555555555555')" '[redacted-id] [redacted-id]'
 eq "masks IPv4 addresses with ports" "$(redact_remote 'host 192.168.1.42:3000 and 10.0.0.5.')" 'host [redacted-ip] and [redacted-ip].'
 eq "masks bracketed IPv6 with port" "$(redact_remote 'bound [::1]:3000 ok')" 'bound [redacted-ip] ok'
+eq "keeps non-IPv6 bracketed text" "$(redact_remote 'step [1] and [dead] ok')" 'step [1] and [dead] ok'
 eq "masks bare IPv6 addresses" "$(redact_remote 'addr fe80::1a2b:3c4d and 2001:db8::1.')" 'addr [redacted-ip] and [redacted-ip].'
 eq "masks .local and .ts.net hostnames" "$(redact_remote 'pc my-desktop.local and home-box.tail1234.ts.net:443')" 'pc [redacted-host] and [redacted-host]'
+eq "masks uppercase .LOCAL and .TS.NET hostnames" "$(redact_remote 'pc MY-PC.LOCAL and BOX.TS.NET')" 'pc [redacted-host] and [redacted-host]'
 eq "masks .lan and .home.arpa hostnames" "$(redact_remote 'router pc.lan and box.home.arpa.')" 'router [redacted-host] and [redacted-host].'
 eq "masks Samsung-style serials" "$(redact_remote 'tablet R9TW30ABCDE ready')" 'tablet [redacted-serial] ready'
 eq "masks hyphenated approval codes" "$(redact_remote 'code ABCD-EFGH and WX7-K9P-Q2M')" 'code [redacted-code] and [redacted-code]'
@@ -59,14 +62,9 @@ has "flags missing reconnect result" "$reasons" "reconnect result"
 remote_notes_set t3_client "browser"
 remote_notes_set network_transition "home Wi-Fi -> phone hotspot (mobile data)"
 remote_notes_set reconnect_result "same thread and preview resumed; no duplicate task"
-reasons=$(remote_record_reasons)
-has "flags missing browser reason" "$reasons" "browser"
-
-remote_notes_set t3_reason "Play listing incompatible"
-eq "passes when browser reason is recorded" "$(remote_record_reasons)" ""
+eq "passes for browser client without optional reason" "$(remote_record_reasons)" ""
 
 remote_notes_set t3_client "app"
-remote_notes_set t3_reason ""
 eq "passes for app client without reason" "$(remote_record_reasons)" ""
 
 echo "render_remote_notes"

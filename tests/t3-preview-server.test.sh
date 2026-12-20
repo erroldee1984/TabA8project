@@ -82,6 +82,23 @@ has "GET /health reflects incremented ping" "$health2" '"pings":1'
 code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/does-not-exist")
 eq "unknown path returns 404" "$code" "404"
 
+bad_code=$(node -e '
+const net = require("node:net");
+const u = new URL(process.argv[1]);
+const s = net.connect(Number(u.port), u.hostname, () => {
+  s.write("GET http://[bad HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+});
+let data = "";
+s.on("data", (c) => { data += c.toString(); });
+s.on("end", () => {
+  const m = data.match(/^HTTP\/1\.1 ([0-9]{3})/);
+  process.stdout.write(m ? m[1] : "");
+});
+' "$URL")
+eq "malformed URL returns 400 without crashing" "$bad_code" "400"
+health3=$(curl -fsS "$URL/health")
+has "server stays alive after malformed request" "$health3" '"status":"ok"'
+
 echo "clean shutdown"
 kill -TERM "$SERVER_PID"
 wait "$SERVER_PID"; rc=$?

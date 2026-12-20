@@ -97,8 +97,22 @@ function renderHtml(state) {
 `;
 }
 
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(payload));
+}
+
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url || '/', 'http://127.0.0.1');
+  let url;
+  try {
+    url = new URL(req.url || '/', 'http://127.0.0.1');
+  } catch {
+    sendJson(res, 400, { status: 'bad_request' });
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -108,27 +122,15 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method === 'GET' && url.pathname === '/health') {
-    res.writeHead(200, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    });
-    res.end(JSON.stringify(snapshot()));
+    sendJson(res, 200, snapshot());
     return;
   }
   if (req.method === 'POST' && url.pathname === '/ping') {
     pings += 1;
-    res.writeHead(200, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    });
-    res.end(JSON.stringify(snapshot()));
+    sendJson(res, 200, snapshot());
     return;
   }
-  res.writeHead(404, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(JSON.stringify({ status: 'not_found' }));
+  sendJson(res, 404, { status: 'not_found' });
 });
 
 function shutdown() {

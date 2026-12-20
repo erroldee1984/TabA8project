@@ -245,6 +245,19 @@ If the compiler fails, confirm the platform and architecture above. Install depe
 
 ### 6. Try Antigravity separately
 
+**Scripted path.** `tablet/termux-setup.sh install` copies `tablet/antigravity-trial.sh` into the guest as `taba8-agy`. After pulling the latest repo in Termux (`cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install`), stop Next.js and run inside the guest (`webdev`):
+
+```sh
+taba8-agy preflight         # checks tools and confirms no sensitive data is in reach
+taba8-agy install           # downloads, opens in less for inspection, runs installer, checks --version
+taba8-agy trial             # runs official interactive sign-in, reviewed hello.js edit, or logs compatibility failure
+taba8-agy verify-baseline   # confirms Node, Git and nano still work without the CLI
+```
+
+Redacted results append to `~/taba8-issue-6-results.md`, ready to copy into `docs/test-notes/issue-6.md`. A documented compatibility failure is a valid result.
+
+The manual steps below are what `taba8-agy` does.
+
 [Google’s installation guide](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli) documents the Linux CLI. Google’s [Android support discussion](https://github.com/google-antigravity/antigravity-cli/issues/934) includes compatibility and sign-in problems. The following is an experiment in the Linux guest. It still depends on internet access for the cloud model. No desktop environment is required.
 
 1. Stop Next.js to free memory. Log in to the guest as `node`. Start in a fresh throwaway directory with no private files. PRoot does **not** isolate an agent from your other Termux files, so do this before adding sensitive repositories.

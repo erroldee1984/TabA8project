@@ -69,6 +69,8 @@ See [T3’s remote access, service and device approval instructions](https://t3.
 
 ### 3. Measure and clean up
 
+Run `scripts/issue-5-one-ui-cleanup.sh` from this repository on the home PC. It walks through the baseline measurements (computing the median of three runs for timings), guards protected Android/One UI/Play/WebView packages, records each optional change and undo step, verifies rollback, and writes redacted before/after results to `docs/test-notes/issue-5.md`. Run the tests with `bash tests/run.sh`.
+
 Take a baseline **before disabling anything**. After the local test in step 4 works, repeat the same measurements with the same project, network and screen layout. Use three runs for timings and compare the middle result. These are suggested tests, not measured results.
 
 | Check | Before | After | What counts as useful |

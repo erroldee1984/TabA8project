@@ -172,7 +172,7 @@ out=$(HOME="$HOME_RENAME" bash "$SCRIPT" preflight "$REPO_RENAME" 2>&1) || rc=$?
 assert_eq "$rc" "1" "preflight catches renamed tracked database file via porcelain -z"
 assert_contains "$out" "FAIL git-clean" "reports git-clean failure for renamed database file"
 
-# Corrupt git index fails closed instead of passing git-clean
+# Corrupt git index fails closed in preflight, check-hosted, and check-sqlite
 REPO_CORRUPT="$TMP/repo-corrupt"
 HOME_CORRUPT="$TMP/home-corrupt"
 mkdir -p "$HOME_CORRUPT"
@@ -180,8 +180,48 @@ make_repo "$REPO_CORRUPT"
 printf 'not-a-valid-index' > "$REPO_CORRUPT/.git/index"
 rc=0
 out=$(HOME="$HOME_CORRUPT" bash "$SCRIPT" preflight "$REPO_CORRUPT" 2>&1) || rc=$?
-assert_eq "$rc" "1" "preflight fails closed when git status errors"
-assert_contains "$out" "FAIL git-clean: unable to inspect Git status" "reports git status error"
+assert_eq "$rc" "1" "preflight fails closed when git grep errors on corrupt index"
+assert_contains "$out" "FAIL credentials: unable to inspect tracked repository files" "reports git grep error in preflight"
+
+HOME_CORRUPT_HOSTED="$TMP/home-corrupt-hosted"
+mkdir -p "$HOME_CORRUPT_HOSTED"
+rc=0
+out=$(HOME="$HOME_CORRUPT_HOSTED" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-hosted "$REPO_CORRUPT" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "1" "check-hosted fails closed when git grep errors on corrupt index"
+assert_contains "$out" "FAIL credentials: unable to inspect tracked repository files" "reports git grep error in check-hosted"
+
+HOME_CORRUPT_SQLITE="$TMP/home-corrupt-sqlite"
+mkdir -p "$HOME_CORRUPT_SQLITE"
+rc=0
+out=$(HOME="$HOME_CORRUPT_SQLITE" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_CORRUPT" "$FIXTURE_URL" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "1" "check-sqlite fails closed when git status errors on corrupt index"
+assert_contains "$out" "FAIL git-clean: unable to inspect Git status" "reports git status error in check-sqlite"
+
+# Unreadable .env.local fails closed in check_credentials
+if (( $(id -u) != 0 )); then
+  REPO_UNREADABLE_ENV="$TMP/repo-unreadable-env"
+  HOME_UNREADABLE_ENV="$TMP/home-unreadable-env"
+  mkdir -p "$HOME_UNREADABLE_ENV"
+  make_repo "$REPO_UNREADABLE_ENV"
+  chmod 000 "$REPO_UNREADABLE_ENV/.env.local"
+  rc=0
+  out=$(HOME="$HOME_UNREADABLE_ENV" bash "$SCRIPT" preflight "$REPO_UNREADABLE_ENV" 2>&1) || rc=$?
+  chmod 644 "$REPO_UNREADABLE_ENV/.env.local"
+  assert_eq "$rc" "1" "preflight fails closed when .env.local is unreadable"
+  assert_contains "$out" "FAIL credentials: unable to inspect local env file" "reports unreadable env file error"
+
+  REPO_UNREADABLE_DIR="$TMP/repo-unreadable-dir"
+  HOME_UNREADABLE_DIR="$TMP/home-unreadable-dir"
+  mkdir -p "$HOME_UNREADABLE_DIR"
+  make_repo "$REPO_UNREADABLE_DIR"
+  mkdir -p "$REPO_UNREADABLE_DIR/locked"
+  chmod 000 "$REPO_UNREADABLE_DIR/locked"
+  rc=0
+  out=$(HOME="$HOME_UNREADABLE_DIR" bash "$SCRIPT" preflight "$REPO_UNREADABLE_DIR" 2>&1) || rc=$?
+  chmod 755 "$REPO_UNREADABLE_DIR/locked"
+  assert_eq "$rc" "1" "preflight fails closed when env scan cannot traverse a directory"
+  assert_contains "$out" "FAIL credentials: unable to scan local env files" "reports env scan error"
+fi
 
 printf 'check-hosted (online)\n'
 HOME_HOSTED="$TMP/home-hosted"

@@ -123,7 +123,13 @@ check_git_clean_sqlite() {
 CREDENTIAL_PATTERN='(SUPABASE_SERVICE_ROLE_KEY[[:space:]]*=[[:space:]]*[^[:space:]#]+|sb_secret_[A-Za-z0-9_]+|(VITE|NEXT_PUBLIC)_[A-Z0-9_]*(SERVICE_ROLE|SECRET|MONGODB_URI)[A-Z0-9_]*[[:space:]]*=[[:space:]]*[^[:space:]#]+|mongodb(\+srv)?://[^[:space:]/]+:[^[:space:]@]+@)'
 
 check_credentials() {
-  local root="$1" found="" f
+  local root="$1" found="" f env_list grep_file grep_rc filter_rc ps=()
+  env_list=$(mktemp) ||
+    die "credentials: unable to scan local env files" "Check temporary directory permissions and disk space."
+  if ! find "$root" \( -name node_modules -o -name .git -o -name dist -o -name .next \) -prune -o -type f -name '.env*' -print0 >"$env_list" 2>/dev/null; then
+    rm -f "$env_list"
+    die "credentials: unable to scan local env files" "Ensure project directories are readable by the current user."
+  fi
   while IFS= read -r -d '' f; do
     case "$(basename "$f")" in
       *.example|*.sample|*.template) continue ;;
@@ -131,16 +137,41 @@ check_credentials() {
     if grep -Ev '^[[:space:]]*#' "$f" 2>/dev/null | grep -E "$CREDENTIAL_PATTERN" >/dev/null; then
       found="$f"
       break
+    else
+      ps=("${PIPESTATUS[@]}")
+      if (( ps[0] > 1 || ps[1] > 1 )); then
+        rm -f "$env_list"
+        die "credentials: unable to inspect local env file" "Ensure local .env files are readable by the current user."
+      fi
     fi
-  done < <(find "$root" \( -name node_modules -o -name .git -o -name dist -o -name .next \) -prune -o -type f -name '.env*' -print0 2>/dev/null)
+  done < "$env_list"
+  rm -f "$env_list"
 
   if [[ -n "$found" ]]; then
     die "credentials: privileged credential detected in local env file" "Keep service_role keys, secret keys, and database passwords off the tablet and out of browser env vars."
   fi
 
-  if git -C "$root" grep -E "$CREDENTIAL_PATTERN" -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' 2>/dev/null | grep -Ev '^[^:]+:[[:space:]]*#' >/dev/null; then
-    die "credentials: privileged credential detected in tracked repository files" "Remove privileged credentials from version control immediately."
+  grep_file=$(mktemp) ||
+    die "credentials: unable to inspect tracked repository files" "Check temporary directory permissions and disk space."
+  grep_rc=0
+  git -C "$root" grep -E "$CREDENTIAL_PATTERN" -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' >"$grep_file" 2>/dev/null || grep_rc=$?
+  if (( grep_rc > 1 )); then
+    rm -f "$grep_file"
+    die "credentials: unable to inspect tracked repository files" "Ensure the repository index and tracked files are readable."
   fi
+  if (( grep_rc == 0 )); then
+    filter_rc=0
+    grep -Ev '^[^:]+:[[:space:]]*#' "$grep_file" >/dev/null || filter_rc=$?
+    if (( filter_rc == 0 )); then
+      rm -f "$grep_file"
+      die "credentials: privileged credential detected in tracked repository files" "Remove privileged credentials from version control immediately."
+    fi
+    if (( filter_rc > 1 )); then
+      rm -f "$grep_file"
+      die "credentials: unable to inspect tracked repository files" "Ensure temporary files are readable."
+    fi
+  fi
+  rm -f "$grep_file"
 
   pass "credentials: no privileged keys in repo or local env"
 }

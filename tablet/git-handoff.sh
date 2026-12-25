@@ -90,7 +90,7 @@ save_token() {
 
 # --- project tools -----------------------------------------------------------
 
-PACKAGE=""; TEST=""
+PACKAGE=""; TEST=""; BRANCH=""; PUSHED=""
 parse_options() {
   while (( $# )); do
     case "$1" in
@@ -121,7 +121,10 @@ check_node() {
     const read = f => { try { return fs.readFileSync(f, "utf8").trim() } catch { return "" } };
     const wanted = [read(".nvmrc"), read(".node-version"), (JSON.parse(read("package.json") || "{}").engines || {}).node];
     for (const w of wanted) if (w && semver.validRange(w) && !semver.satisfies(process.version, w)) { console.log(w); process.exit(3) }
-  ' 2>&1) || die "node: $(node --version 2>/dev/null || echo missing) does not match the project" "The project asks for: $out"
+  ' 2>/dev/null) || {
+    [[ -n "$out" ]] && die "node: $(node --version) does not match the project" "The project asks for: $out"
+    die "node: could not be compared with the project's version" "Node must be installed with its own npm."
+  }
   pass "node: $(node --version) fits the project"
 }
 
@@ -144,6 +147,8 @@ install_deps() {
 run_check() {
   local extra=()
   say "Running the check"
+  # pnpm reports success when no package matches or a package has no tests.
+  has_test_script || die "check: no test script to run" "${PACKAGE:-The project} was not found or has no test script."
   if [[ "$(package_manager)" == pnpm ]]; then
     [[ -n "$PACKAGE" ]] && extra=(--filter "$PACKAGE")
     # Without this, pnpm may try to reinstall first, which needs the network.
@@ -155,6 +160,17 @@ run_check() {
   fi
 }
 
+has_test_script() {
+  local probe='process.exit((JSON.parse(require("fs").readFileSync("package.json")).scripts || {}).test ? 0 : 1)'
+  if [[ -n "$PACKAGE" && "$(package_manager)" == pnpm ]]; then
+    pnpm_config_verify_deps_before_run=false run_pnpm --filter "$PACKAGE" --fail-if-no-match exec node -e "$probe"
+  elif [[ -n "$PACKAGE" ]]; then
+    npm exec --offline --workspace "$PACKAGE" -- node -e "$probe"
+  else
+    node -e "$probe"
+  fi >/dev/null 2>&1
+}
+
 default_branch() {
   git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null && return
   git remote set-head origin --auto >/dev/null 2>&1 || return 1
@@ -163,9 +179,23 @@ default_branch() {
 
 # --- commands ----------------------------------------------------------------
 
+# unpushed_branch: print a branch (or HEAD) with commits that exist only here.
+# A pushed branch may be gone from the remote after a merge, so push leaves a mark.
+unpushed_branch() {
+  local ref pushed
+  while IFS= read -r ref; do
+    pushed=$(git config "branch.${ref#refs/heads/}.taba8pushed" || true)
+    if [[ -n "$(git rev-list -n 1 "$ref" --not --remotes ${pushed:+"$pushed"})" ]]; then
+      printf '%s' "${ref#refs/heads/}"
+      return 0
+    fi
+  done < <(git for-each-ref --format='%(refname)' refs/heads; git symbolic-ref -q HEAD >/dev/null || echo HEAD)
+  return 1
+}
+
 cmd_start() {
   STEP=start
-  local repo="${1:-}" name="${2:-}" dir branch file helper base
+  local repo="${1:-}" name="${2:-}" dir branch file helper base other
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || bad_usage "Give the repository as OWNER/REPO"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || bad_usage "Give a short name for the change: lowercase letters, numbers and dashes"
   shift 2; parse_options "$@"
@@ -181,21 +211,23 @@ cmd_start() {
       die "clone: failed" "Check the network, the repository name and the token. Run taba8-handoff forget to enter a new token."
   fi
   cd "$dir"
+  [[ "$(git remote get-url origin)" == "$GIT_BASE/$repo.git" ]] ||
+    die "clone: the folder holds a different repository" "$dir belongs to $(git remote get-url origin). Move it away first."
   [[ -z "$(git status --porcelain)" ]] || die "branch: uncommitted edits from another change" "Commit and push them first: $dir"
-  [[ -z "$(git rev-list -n 1 HEAD --not --remotes)" ]] || die "branch: commits that were never pushed" "Run taba8-handoff push first."
+  if other=$(unpushed_branch); then die "branch: commits that were never pushed" "Switch to $other and run taba8-handoff push first."; fi
   git fetch -q --prune origin || die "fetch: failed" "Check the network and the token. Run taba8-handoff token to replace it."
   base=$(default_branch) || die "branch: the remote has no default branch"
   if git show-ref -q --verify "refs/remotes/origin/$branch"; then
     die "branch: name already used on the remote" "Pick a new name for this change."
   fi
-  # The unpushed-commits check above means an existing local branch here is only
-  # a leftover from a start that failed, or one whose commits are already on the remote.
+  # -B is safe: unpushed_branch found nothing that only this clone has.
   git checkout -q --no-track -B "$branch" "$base"
+  git config --unset "branch.$branch.taba8pushed" || true
   # A local identity, so no personal details are needed on the tablet.
   git config user.name >/dev/null || git config user.name "Tab A8"
   git config user.email >/dev/null || git config user.email "tablet@tab-a8.invalid"
-  git config taba8.package "$PACKAGE"
-  git config taba8.test "$TEST"
+  git config "branch.$branch.taba8package" "$PACKAGE"
+  git config "branch.$branch.taba8test" "$TEST"
   pass "branch: a new tablet branch from the pushed commit"
   check_node
   install_deps
@@ -213,21 +245,26 @@ EOM
 }
 
 # Paths and added lines that must not travel. Matching lines are never printed.
-BAD_PATHS='(^|/)(node_modules|\.pnpm-store)/|(^|/)\.env(\.[^/]*)?$|\.(sqlite|sqlite3|db|db3)(-(wal|shm|journal))?$|\.(pem|p12|pfx|key|jks|keystore)$|(^|/)id_(rsa|dsa|ecdsa|ed25519)$'
-BAD_LINES='gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sb_secret_[A-Za-z0-9_-]+|-----BEGIN [A-Z ]*PRIVATE KEY|(mongodb(\+srv)?|postgres(ql)?|mysql)://[^/[:space:]:]+:[^@[:space:]]+@|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}'
+BAD_PATHS='(^|/)(node_modules|\.pnpm-store)/|(^|/)\.env(\.[^/]*)?$|\.env$|\.(sqlite|sqlite3|db|db3)(-(wal|shm|journal))?$|\.(pem|p12|pfx|key|jks|keystore)$|(^|/)id_(rsa|dsa|ecdsa|ed25519)$'
+BAD_LINES='gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sb_secret_[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{36}|_authToken[[:space:]]*=[[:space:]]*[^$[:space:]]|-----BEGIN [A-Z ]*PRIVATE KEY|(mongodb(\+srv)?|postgres(ql)?|mysql)://[^/[:space:]:]+:[^@[:space:]]+@|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}'
 
-# screen DIFF-ARGS...: fail if the diff carries secrets, dependencies or databases.
+GOOD_PATHS='(^|/)\.env\.(example|sample|template)$'
+
+# screen DIFF-ARGS...: fail if the diff carries secrets, dependencies or databases,
+# or can't be read. Callers use || or if, where set -e is off, so check each step.
 screen() {
-  local paths file added hits=()
-  paths=$(git -c core.quotePath=false diff --name-only --diff-filter=d "$@")
-  while IFS= read -r file; do
-    [[ -n "$file" ]] || continue
-    if [[ "$file" =~ $BAD_PATHS ]] && [[ "$file" != *.env.example ]]; then hits+=("$file"); continue; fi
-    added=$(git diff --no-ext-diff --text "$@" -- ":(top,literal)$file" | grep '^+' || true)
-    if grep -Eq -e "$BAD_LINES" <<< "$added"; then hits+=("$file (looks like a secret)"); fi
-  done <<< "$paths"
+  local tmp file hits=()
+  tmp=$(mktemp -d) || return 1
+  git diff --name-only -z --no-renames --diff-filter=d "$@" > "$tmp/paths" || { rm -rf "$tmp"; return 1; }
+  while IFS= read -r -d '' file; do
+    if [[ "$file" =~ $BAD_PATHS && ! "$file" =~ $GOOD_PATHS ]]; then hits+=("$file"); continue; fi
+    git diff --no-color --no-ext-diff --no-textconv --no-renames --text "$@" -- ":(top,literal)$file" > "$tmp/diff" ||
+      { rm -rf "$tmp"; return 1; }
+    if LC_ALL=C grep -aEq -e "^\\+.*($BAD_LINES)" "$tmp/diff"; then hits+=("$file (looks like a secret)"); fi
+  done < "$tmp/paths"
+  rm -rf "$tmp"
   (( ${#hits[@]} == 0 )) && return 0
-  printf '\nThese must not be committed:\n'
+  printf '\nThese must not leave this machine through Git:\n'
   printf '  %s\n' "${hits[@]}"
   return 1
 }
@@ -239,8 +276,9 @@ enter_tablet_branch() {
   cd "$root"
   BRANCH=$(git branch --show-current)
   [[ "$BRANCH" == tablet/* ]] || die "branch: not a tablet branch" "Run taba8-handoff start first. The tablet only commits to tablet/* branches."
-  PACKAGE=$(git config taba8.package || true)
-  TEST=$(git config taba8.test || true)
+  PACKAGE=$(git config "branch.$BRANCH.taba8package" || true)
+  TEST=$(git config "branch.$BRANCH.taba8test" || true)
+  PUSHED=$(git config "branch.$BRANCH.taba8pushed" || true)
 }
 
 cmd_commit() {
@@ -248,6 +286,7 @@ cmd_commit() {
   local reply="" offline=0
   [[ -n "${1:-}" && $# == 1 ]] || bad_usage 'Give one commit message in quotes, such as: taba8-handoff commit "Fix the total"'
   enter_tablet_branch
+  [[ -z "$PUSHED" ]] || die "branch: already handed to the PC" "Continue it there, or use taba8-handoff start for a new change."
   [[ -n "$(git status --porcelain)" ]] || die "change: nothing was edited"
   is_offline && offline=1
   run_check || die "check: failed" "Nothing was committed. Your edit is still there."
@@ -261,7 +300,7 @@ cmd_commit() {
   printf '\nIs this only the change you meant to make? [y/N] '
   read -r reply || true
   if ! [[ "$reply" =~ ^[Yy] ]]; then git reset -q; die "review: declined" "Nothing was committed. Your edit is still there."; fi
-  git commit -q -m "$1"
+  git commit -q -m "$1" || { git reset -q; die "commit: Git refused it, perhaps because of a hook" "Nothing was committed. Your edit is still there."; }
   pass "review: only the intended change; no secrets, dependencies or databases"
   [[ -z "$(git status --porcelain)" ]] || die "tree: not clean after the commit"
   pass "commit: saved on the tablet branch"
@@ -273,8 +312,10 @@ cmd_commit() {
 
 # screen_commits BASE TIP: screen each commit, so a secret removed later is still found.
 screen_commits() {
-  local c bad=0
-  for c in $(git rev-list --no-merges "$1..$2"); do screen "$c^" "$c" || bad=1; done
+  local c commits bad=0
+  commits=$(git rev-list --no-merges "$1..$2") || return 1
+  for c in $commits; do screen "$c^" "$c" || bad=1; done
+  screen "$1" "$2" || bad=1  # also covers what a merge commit adds itself
   return "$bad"
 }
 
@@ -286,7 +327,8 @@ cmd_push() {
   [[ -z "$(git status --porcelain)" ]] || die "tree: uncommitted edits" "Run taba8-handoff commit first."
   git fetch -q --prune origin || die "fetch: failed" "Check Wi-Fi and the token. Run taba8-handoff token to replace it."
   head=$(git rev-parse HEAD)
-  base=$(git merge-base "$(default_branch)" HEAD)
+  [[ -z "$PUSHED" || "$PUSHED" == "$head" ]] || die "branch: already handed to the PC" "These extra commits were not pushed. Use taba8-handoff start for a new change."
+  base=$(git merge-base "$(default_branch)" HEAD) || die "commit: no shared history with the default branch"
   [[ "$base" != "$head" ]] || die "commit: nothing to push"
   screen_commits "$base" HEAD || die "contents: secrets, dependencies or database files" "Nothing was pushed."
   if git show-ref -q --verify "refs/remotes/origin/$BRANCH" && ! git merge-base --is-ancestor "origin/$BRANCH" HEAD; then
@@ -296,6 +338,7 @@ cmd_push() {
     die "push: refused" "The token needs Contents: Read and write on this repository. Run taba8-handoff token to replace it."
   remote=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
   [[ "$remote" == "$head" ]] || die "push: the remote has a different commit"
+  git config "branch.$BRANCH.taba8pushed" "$head"
   pass "push: the remote has exactly the tablet's commit"
   record PASS
   if [[ -n "$PACKAGE" ]]; then opts+=$(printf ' --package %q' "$PACKAGE"); fi
@@ -342,7 +385,7 @@ cmd_receive() {
   run_check || die "check: fails on the PC"
   pass "check: passes on the PC"
   record PASS
-  printf '\nReview the diff above. The branch is ready to continue on the PC.\n'
+  printf '\nReview the diff above. To continue on the PC: git switch %s\n' "$branch"
 }
 
 cmd_token() {

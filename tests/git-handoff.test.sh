@@ -23,6 +23,10 @@ cat > "$STUBS/corepack" <<'STUB'
 #!/usr/bin/env bash
 echo "$* [verify=${pnpm_config_verify_deps_before_run:-}]" >> "$STUB_LOG"
 [[ " $* " == *" install "* ]] && { [[ "${STUB_INSTALL_FAIL:-}" == 1 ]] && exit 1; mkdir -p node_modules; echo x > node_modules/x; exit 0; }
+if [[ " $* " == *" --filter "* && " $* " != *"acme/core"* ]]; then
+  [[ " $* " == *" --fail-if-no-match "* ]] && exit 1; echo "No projects matched the filters"; exit 0
+fi
+[[ " $* " == *" exec "* ]] && { while [[ "$1" != exec ]]; do shift; done; shift; exec "$@"; }
 [[ " $* " == *" test"* ]] && exec bash ./check.sh
 exit 0
 STUB
@@ -46,7 +50,7 @@ new_world() {
   CLONE="$TAB/projects/shop"
   mkdir -p "$TAB" "$PC" "$W/remotes/acme"; : > "$LOGF"
   g init -q --bare "$REMOTE"; g clone -q "$REMOTE" "$PC/shop" 2>/dev/null
-  printf '{"name":"shop","engines":{"node":"%s"}}\n' "${3:->=20}" > "$PC/shop/package.json"
+  printf '{"name":"shop","scripts":{"test":"bash check.sh"},"engines":{"node":"%s"}}\n' "${3:->=20}" > "$PC/shop/package.json"
   echo lock > "$PC/shop/${2:-pnpm-lock.yaml}"
   echo 'node_modules/' > "$PC/shop/.gitignore"
   echo hello > "$PC/shop/greeting.txt"
@@ -71,7 +75,7 @@ eq  "checks out a dedicated tablet branch" "$(git -C "$CLONE" branch --show-curr
 eq  "starts from the pushed commit" "$(git -C "$CLONE" rev-parse HEAD)" "$(git -C "$REMOTE" rev-parse main)"
 has "installs from the lockfile, copying files" "$(cat "$LOGF")" "pnpm install --frozen-lockfile --package-import-method=copy"
 has "installs only the chosen package and what it needs" "$(cat "$LOGF")" "--filter @acme/core..."
-has "runs the focused check, without a reinstall that needs the network" "$(cat "$LOGF")" "pnpm --filter @acme/core test money [verify=false]"
+has "runs the focused check, without a reinstall that needs the network" "$(cat "$LOGF")" "test money [verify=false]"
 lacks "never prints the token" "$OUT" "$TOKEN"
 eq  "keeps the token out of the clone" "$(grep -rl "$TOKEN" "$CLONE" | wc -l)" "0"
 CRED=$(find "$TAB/.config/taba8" -type f)
@@ -130,7 +134,20 @@ refuses keys/id_ed25519 "s3cretvalue" "a private key file"
 refuses src/a.js "const k = 'sb_secret_s3cretvalue'" "a Supabase secret key in code"
 refuses src/b.js "const k = 'ghp_s3cretvalue0123456789abcdefghijkl'" "a GitHub token in code"
 refuses src/c.js "mongodb+srv://me:s3cretvalue@db.example.net" "a database password in code"
-mkdir -p "$CLONE/apps"; echo 'KEY=' > "$CLONE/apps/.env.example"
+refuses 'a"b.pem' "s3cretvalue" "a key file with a quote in its name"
+refuses 'we"ird.txt' "ghp_s3cretvalue0123456789abcdefghijkl" "a token in a file with a quote in its name"
+refuses .npmrc "//registry.npmjs.org/:_authToken=s3cretvalue" "an npm login"
+refuses prod.env "KEY=s3cretvalue" "a named env file"
+head=$(git -C "$CLONE" rev-parse HEAD); printf 'ghp_s3cretvalue0123456789abcdefghijkl\0\n' > "$CLONE/blob.dat"
+on_tab 'y\n' commit "Binary"; eq "refuses a token in a binary file" "$RC $(git -C "$CLONE" rev-parse HEAD)" "1 $head"; rm "$CLONE/blob.dat"
+git -C "$CLONE" config color.ui always
+refuses src/d.js "ghp_s3cretvalue0123456789abcdefghijkl" "a token when Git colours are forced on"
+git -C "$CLONE" config --unset color.ui
+printf '#!/bin/sh\nexit 1\n' > "$CLONE/.git/hooks/pre-commit"; chmod +x "$CLONE/.git/hooks/pre-commit"
+echo 'hello hook' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "Hooked"
+has "says so when a Git hook blocks the commit" "$OUT" "FAIL commit:"
+rm "$CLONE/.git/hooks/pre-commit"; git -C "$CLONE" checkout -q greeting.txt
+mkdir -p "$CLONE/apps"; echo 'KEY=' > "$CLONE/apps/.env.sample"; echo 'KEY=' > "$CLONE/apps/.env.example"
 on_tab 'y\n' commit "Document settings"
 eq  "allows an example env file" "$RC" "0"
 
@@ -167,10 +184,19 @@ eq  "rejects a commit that isn't the one the tablet sent" "$RC" "1"
 on_pc receive main "$sent"
 eq  "only receives tablet branches" "$RC" "2"
 
-g clone -q -b tablet/greeting "$REMOTE" "$W/other"
-echo 'hello from elsewhere' > "$W/other/greeting.txt"; g -C "$W/other" commit -qam "Edited elsewhere"; g -C "$W/other" push -q
+echo 'hello tablet two' > "$CLONE/greeting.txt"
+on_tab 'y\n' commit "Greet twice"
+eq  "won't edit a branch the PC now owns" "$RC $(git -C "$CLONE" rev-parse HEAD)" "1 $sent"
+has "says who owns it" "$OUT" "handed to the PC"
+g -C "$CLONE" commit -qam "Plain commit after the handoff"
+on_tab '' push
+eq  "won't push more to a branch the PC now owns" "$RC $(git -C "$REMOTE" rev-parse tablet/greeting)" "1 $sent"
+
+new_world race; start greeting >/dev/null
+g clone -q "$REMOTE" "$W/other"; g -C "$W/other" checkout -q -b tablet/greeting
+echo 'hello from elsewhere' > "$W/other/greeting.txt"; g -C "$W/other" commit -qam "Edited elsewhere"; g -C "$W/other" push -q origin tablet/greeting
 theirs=$(git -C "$REMOTE" rev-parse tablet/greeting)
-echo 'hello tablet two' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "Greet twice" >/dev/null
+echo 'hello tablet' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "Greet" >/dev/null
 on_tab '' push
 eq  "refuses to push over commits made elsewhere" "$RC $(git -C "$REMOTE" rev-parse tablet/greeting)" "1 $theirs"
 has "says the branch was edited in two places" "$OUT" "changed somewhere else"
@@ -186,6 +212,14 @@ g -C "$W/other" rm -q .env; g -C "$W/other" commit -qm unleak; g -C "$W/other" p
 on_pc receive tablet/leak "$(git -C "$REMOTE" rev-parse tablet/leak)"
 eq  "finds a secret that a later commit removed" "$RC" "1"
 has "names the contents problem" "$OUT" "FAIL contents:"
+
+g -C "$W/other" checkout -q -b side origin/main
+echo side > "$W/other/side.txt"; g -C "$W/other" add -A; g -C "$W/other" commit -qm side
+g -C "$W/other" checkout -q -b tablet/merge origin/main; g -C "$W/other" merge -q --no-ff --no-commit side >/dev/null 2>&1
+echo "ghp_s3cretvalue0123456789abcdefghijkl" > "$W/other/m.txt"; g -C "$W/other" add -A; g -C "$W/other" commit -qm merge
+g -C "$W/other" push -q origin tablet/merge
+on_pc receive tablet/merge "$(git -C "$REMOTE" rev-parse tablet/merge)"
+has "finds a secret added in a merge commit" "$OUT" "FAIL contents:"
 
 new_world plain; start x >/dev/null
 echo 'K=s3cretvalue' > "$CLONE/.env"; g -C "$CLONE" add -A; g -C "$CLONE" commit -qm "Plain git commit"
@@ -207,6 +241,27 @@ eq  "starts the next change without asking for the token again" "$RC" "0"
 eq  "starts from the latest pushed commit" "$(git -C "$CLONE" rev-parse HEAD)" "$(git -C "$REMOTE" rev-parse main)"
 in_dir "$TAB" "$TAB" "" start acme/shop one
 eq  "won't reuse a branch name" "$RC" "1"
+
+
+new_world lost; start one >/dev/null
+echo 'hello one' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "One" >/dev/null; mine=$(git -C "$CLONE" rev-parse HEAD)
+git -C "$CLONE" checkout -q -b elsewhere origin/main
+in_dir "$TAB" "$TAB" "" start acme/shop one
+eq  "never discards unpushed commits on another branch" "$RC $(git -C "$CLONE" rev-parse tablet/one)" "1 $mine"
+git -C "$CLONE" checkout -q tablet/one; on_tab '' push >/dev/null
+g -C "$REMOTE" branch -D tablet/one >/dev/null; git -C "$CLONE" fetch -q --prune
+in_dir "$TAB" "$TAB" "" start acme/shop two
+eq  "starts the next change after the last branch was merged and deleted" "$RC $(git -C "$CLONE" branch --show-current)" "0 tablet/two"
+mkdir -p "$W/remotes/other"; g clone -q --bare "$REMOTE" "$W/remotes/other/shop.git"
+in_dir "$TAB" "$TAB" "$TOKEN\n" start other/shop three
+eq  "won't use another owner's clone with the same name" "$RC $(git -C "$CLONE" branch --show-current)" "1 tablet/two"
+
+new_world nomatch; start x --package @acme/typo
+eq  "stops when no package matches" "$RC" "1"
+new_world notest; echo '{"name":"shop"}' > "$PC/shop/package.json"; g -C "$PC/shop" commit -qam "No tests"; g -C "$PC/shop" push -q origin HEAD:main
+start x --package @acme/core
+eq  "stops when the package has no tests to run" "$RC" "1"
+has "says there is no test script" "$OUT" "no test script"
 
 new_world node pnpm-lock.yaml "<1"; start x
 eq  "stops when Node doesn't match the project" "$RC" "1"

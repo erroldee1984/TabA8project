@@ -287,7 +287,7 @@ Results build up in `~/taba8-issue-7-results.md` on each machine, without reposi
 **Scripted path for hosted vs. offline SQLite data switching (issue #8).** `tablet/termux-setup.sh install` copies `tablet/data-source-check.sh` into the guest as `taba8-datasource`. After updating the guest in Termux (`cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install`), verify your project's explicit data-source switch inside `webdev`:
 
 ```sh
-taba8-datasource preflight ~/projects/REPO                  # checks SQLite/journal .gitignore and no privileged keys
+taba8-datasource preflight ~/projects/REPO                  # checks SQLite/journal .gitignore, no privileged keys, and clean Git status
 # Start the local dev server online and confirm hosted dev data with its active-source indicator:
 taba8-datasource check-hosted ~/projects/REPO
 # Turn off Wi-Fi and switch the screen to SQLite:

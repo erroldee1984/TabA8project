@@ -6,8 +6,8 @@
 # On the tablet (as the normal `node` user):
 #
 #   taba8-datasource preflight DIR
-#                     verify SQLite + journal files are gitignored and no privileged
-#                     credentials are exposed in tracked files or local .env files
+#                     verify SQLite + journal ignore rules, clean Git status, and
+#                     no privileged credentials in tracked files or local .env files
 #   taba8-datasource check-hosted DIR
 #                     while online, verify credentials and confirm the screen reads
 #                     hosted dev data with a visible active-source indicator
@@ -16,8 +16,8 @@
 #                     a non-empty JSON fixture, confirm the screen shows it, and verify
 #                     Git stays clean of database and journal files
 #   taba8-datasource check-reconnect DIR URL
-#                     once back online, verify the local endpoint, confirm SQLite
-#                     persisted without uploading, and confirm explicit switch back
+#                     once back online, check the local endpoint, confirm SQLite
+#                     persisted (no upload), explicit switch back, and clean Git
 #
 # Results go to ~/taba8-issue-8-results.md without repository, URL, key or file names.
 

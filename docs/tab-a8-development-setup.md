@@ -284,6 +284,20 @@ cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install
 
 Results build up in `~/taba8-issue-7-results.md` on each machine, without repository, branch or file names.
 
+**Scripted path for hosted vs. offline SQLite data switching (issue #8).** `tablet/termux-setup.sh install` copies `tablet/data-source-check.sh` into the guest as `taba8-datasource`. After updating the guest in Termux (`cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install`), verify your project's explicit data-source switch inside `webdev`:
+
+```sh
+taba8-datasource preflight ~/projects/REPO                  # checks SQLite/journal .gitignore, no privileged keys, and clean Git status
+# Start the local dev server online and confirm hosted dev data with its active-source indicator:
+taba8-datasource check-hosted ~/projects/REPO
+# Turn off Wi-Fi and switch the screen to SQLite:
+taba8-datasource check-sqlite ~/projects/REPO http://127.0.0.1:PORT/LOCAL_SQLITE_ROUTE
+# Turn Wi-Fi back on, confirm SQLite persisted with no upload, then switch back explicitly to Hosted:
+taba8-datasource check-reconnect ~/projects/REPO http://127.0.0.1:PORT/LOCAL_SQLITE_ROUTE
+```
+
+Results append to `~/taba8-issue-8-results.md` without repository, URL, key or file names, ready to record in `docs/test-notes/issue-8.md`. Synchronization of real offline writes and conflict resolution stay out of scope.
+
 The manual rules are:
 
 - **Git.** Clone a separate working copy in the guest. Start from a pushed commit and use a tablet branch. Follow the repository’s declared Node version, package manager and lockfile. For an npm project with a lockfile, use `npm ci`. Use a dedicated, revocable development credential with minimal scope. Never copy the home machine's private keys. Push once connected and review on the PC. Avoid editing the same branch independently on both machines.

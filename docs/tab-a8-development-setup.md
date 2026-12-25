@@ -69,6 +69,8 @@ See [T3’s remote access, service and device approval instructions](https://t3.
 
 ### 3. Measure and clean up
 
+**Quick path:** the measurements are optional. If you only want unused apps gone, disable them and skip the baseline. [The issue #5 notes](test-notes/issue-5.md) list the 22 apps disabled on this tablet, with their package names and how to undo each one. The rest of this section is for measuring whether a change helps.
+
 Run `scripts/issue-5-one-ui-cleanup.sh` from this repository on the home PC. It walks through the baseline measurements (computing the median of three runs for timings), guards protected Android/One UI/Play/WebView packages, records each optional change and undo step, verifies rollback, and writes redacted before/after results to `docs/test-notes/issue-5.md`. Run the tests with `bash tests/run.sh`.
 
 Take a baseline **before disabling anything**. After the local test in step 4 works, repeat the same measurements with the same project, network and screen layout. Use three runs for timings and compare the middle result. These are suggested tests, not measured results.

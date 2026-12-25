@@ -281,7 +281,7 @@ screen_commits() {
 cmd_push() {
   STEP=push
   (( $# == 0 )) || bad_usage "push takes no arguments"
-  local head remote base extra=""
+  local head remote base opts=""
   enter_tablet_branch
   [[ -z "$(git status --porcelain)" ]] || die "tree: uncommitted edits" "Run taba8-handoff commit first."
   git fetch -q --prune origin || die "fetch: failed" "Check Wi-Fi and the token. Run taba8-handoff token to replace it."
@@ -298,13 +298,13 @@ cmd_push() {
   [[ "$remote" == "$head" ]] || die "push: the remote has a different commit"
   pass "push: the remote has exactly the tablet's commit"
   record PASS
-  if [[ -n "$PACKAGE" ]]; then extra+=$(printf ' --package %q' "$PACKAGE"); fi
-  if [[ -n "$TEST" ]]; then extra+=$(printf ' --test %q' "$TEST"); fi
+  if [[ -n "$PACKAGE" ]]; then opts+=$(printf ' --package %q' "$PACKAGE"); fi
+  if [[ -n "$TEST" ]]; then opts+=$(printf ' --test %q' "$TEST"); fi
   cat <<EOM
 
 On the PC, inside its own clone, run:
 
-  bash ~/TabA8project/tablet/git-handoff.sh receive $BRANCH ${head:0:12}$extra
+  bash ~/TabA8project/tablet/git-handoff.sh receive $BRANCH ${head:0:12}$opts
 
 The PC owns this branch now. Don't edit it on the tablet again; use start for the next change.
 EOM

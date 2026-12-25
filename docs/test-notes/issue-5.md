@@ -47,7 +47,7 @@ adb shell pm enable --user 0 PACKAGE
 
 Tested on User Guide: it was re-enabled, confirmed enabled, then disabled again.
 
-## Still to confirm
+## After the change (confirmed by the owner)
 
-- [ ] Restart the tablet, then check that T3 Code, Termux, Chrome, the keyboard and the home screen work
-- [ ] Wireless debugging and developer options turned off, and debugging authorizations revoked
+- [x] After a restart, T3 Code, Termux, Chrome, the keyboard and the home screen work
+- [x] Wireless debugging and developer options turned off, and debugging authorizations revoked

@@ -19,6 +19,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+CASE_NUM=0
+RC=0; OUT=""; RES=""
+run_case() {
+  local input="$1"; shift
+  CASE_NUM=$((CASE_NUM + 1))
+  local home="$TMP/home-$CASE_NUM"
+  mkdir -p "$home"
+  RC=0
+  if [[ -n "$input" ]]; then
+    OUT=$(HOME="$home" bash "$SCRIPT" "$@" <<< "$input" 2>&1) || RC=$?
+  else
+    OUT=$(HOME="$home" bash "$SCRIPT" "$@" 2>&1) || RC=$?
+  fi
+  RES=$(cat "$home/taba8-issue-9-results.md" 2>/dev/null || true)
+}
+
 start_metro_stub() {
   local port_file="$TMP/port"
   node -e '
@@ -69,16 +85,14 @@ cat > "$EXPO_GO_DIR/package.json" <<'EOF'
 }
 EOF
 
-HOME_1="$TMP/home-1"; mkdir -p "$HOME_1"
-rc=0
-out=$(HOME="$HOME_1" bash "$SCRIPT" preflight "$EXPO_GO_DIR" 2>&1) || rc=$?
-assert_eq "$rc" "0" "preflight passes on a standard Expo project"
-res1=$(cat "$HOME_1/taba8-issue-9-results.md")
-assert_contains "$res1" "## preflight: PASS" "records preflight PASS"
-assert_contains "$res1" "PASS expo: ~54.0.0" "records Expo SDK version"
-assert_contains "$res1" "PASS client-hint: Expo Go" "hints Expo Go when expo-dev-client is absent"
-assert_not_contains "$res1" "secret-expo-project" "does not leak project folder name"
-assert_not_contains "$res1" "@private/mobile-app" "does not leak package name"
+run_case "" preflight "$EXPO_GO_DIR"
+assert_eq "$RC" "0" "preflight passes on a standard Expo project"
+assert_contains "$RES" "## preflight: PASS" "records preflight PASS"
+assert_contains "$RES" "PASS expo: ~54.0.0" "records Expo SDK version"
+assert_contains "$RES" "PASS client-hint: Expo Go (unless unsupported native modules require a development build)" "hints Expo Go with native-module caveat"
+assert_contains "$RES" "keep native builds on the PC" "records native-builds-on-PC note"
+assert_not_contains "$RES" "secret-expo-project" "does not leak project folder name"
+assert_not_contains "$RES" "@private/mobile-app" "does not leak package name"
 
 DEV_CLIENT_DIR="$TMP/dev-client-project"
 mkdir -p "$DEV_CLIENT_DIR"
@@ -92,74 +106,70 @@ cat > "$DEV_CLIENT_DIR/package.json" <<'EOF'
 }
 EOF
 
-HOME_2="$TMP/home-2"; mkdir -p "$HOME_2"
-rc=0
-out=$(HOME="$HOME_2" bash "$SCRIPT" preflight "$DEV_CLIENT_DIR" 2>&1) || rc=$?
-assert_eq "$rc" "0" "preflight passes on an expo-dev-client project"
-res2=$(cat "$HOME_2/taba8-issue-9-results.md")
-assert_contains "$res2" "PASS client-hint: development build" "hints development build when expo-dev-client is present"
+run_case "" preflight "$DEV_CLIENT_DIR"
+assert_eq "$RC" "0" "preflight passes on an expo-dev-client project"
+assert_contains "$RES" "PASS client-hint: development build (expo-dev-client present)" "hints development build when expo-dev-client is present"
 
 NON_EXPO_DIR="$TMP/not-expo"
 mkdir -p "$NON_EXPO_DIR"
 printf '{"name":"plain","dependencies":{"react":"19.0.0"}}\n' > "$NON_EXPO_DIR/package.json"
-HOME_3="$TMP/home-3"; mkdir -p "$HOME_3"
-rc=0
-out=$(HOME="$HOME_3" bash "$SCRIPT" preflight "$NON_EXPO_DIR" 2>&1) || rc=$?
-assert_eq "$rc" "1" "preflight fails on a non-Expo project"
-assert_contains "$out" "FAIL expo" "reports missing expo dependency"
+run_case "" preflight "$NON_EXPO_DIR"
+assert_eq "$RC" "1" "preflight fails on a non-Expo project"
+assert_contains "$OUT" "FAIL expo: no expo dependency" "reports missing expo dependency"
+
+BAD_JSON_DIR="$TMP/bad-json"
+mkdir -p "$BAD_JSON_DIR"
+printf '{invalid json\n' > "$BAD_JSON_DIR/package.json"
+run_case "" preflight "$BAD_JSON_DIR"
+assert_eq "$RC" "1" "preflight fails on invalid package.json"
+assert_contains "$OUT" "FAIL expo: package.json is not valid JSON" "distinguishes invalid JSON from missing expo"
 
 printf 'check-metro\n'
-HOME_4="$TMP/home-4"; mkdir -p "$HOME_4"
-rc=0
-out=$(HOME="$HOME_4" bash "$SCRIPT" check-metro "$METRO_OK" 2>&1) || rc=$?
-assert_eq "$rc" "0" "check-metro passes when Metro responds packager-status:running"
-res4=$(cat "$HOME_4/taba8-issue-9-results.md")
-assert_contains "$res4" "## metro: PASS" "records metro PASS"
-assert_contains "$res4" "PASS metro: packager-status:running (verified independently of T3 Connect)" "records Metro status"
-assert_not_contains "$res4" "$METRO_OK" "does not leak Metro URL or port"
+run_case "" check-metro "$METRO_OK"
+assert_eq "$RC" "0" "check-metro passes when Metro responds packager-status:running"
+assert_contains "$RES" "## metro: PASS" "records metro PASS"
+assert_contains "$RES" "PASS metro: local Metro responded packager-status:running" "records Metro status"
+assert_not_contains "$RES" "$METRO_OK" "does not leak Metro URL or port"
 
-HOME_5="$TMP/home-5"; mkdir -p "$HOME_5"
-rc=0
-out=$(HOME="$HOME_5" bash "$SCRIPT" check-metro "$METRO_WRONG" 2>&1) || rc=$?
-assert_eq "$rc" "1" "check-metro fails when endpoint returns unexpected body"
-assert_contains "$out" "FAIL metro" "reports unexpected Metro status"
+run_case "" check-metro "$METRO_WRONG"
+assert_eq "$RC" "1" "check-metro fails when endpoint returns unexpected body"
+assert_contains "$OUT" "FAIL metro" "reports unexpected Metro status"
 
-HOME_6="$TMP/home-6"; mkdir -p "$HOME_6"
-rc=0
-out=$(HOME="$HOME_6" bash "$SCRIPT" check-metro "$METRO_ERR" 2>&1) || rc=$?
-assert_eq "$rc" "1" "check-metro fails on HTTP 500"
+run_case "" check-metro "$METRO_ERR"
+assert_eq "$RC" "1" "check-metro fails on HTTP 500"
 
-HOME_7="$TMP/home-7"; mkdir -p "$HOME_7"
-rc=0
-out=$(HOME="$HOME_7" bash "$SCRIPT" check-metro "http://192.168.1.50:8081/status" 2>&1) || rc=$?
-assert_eq "$rc" "2" "check-metro rejects non-loopback URLs"
+run_case "" check-metro "http://192.168.1.50:8081/status"
+assert_eq "$RC" "2" "check-metro rejects non-loopback URLs"
 
 printf 'record-preview\n'
-HOME_8="$TMP/home-8"; mkdir -p "$HOME_8"
-rc=0
-out=$(HOME="$HOME_8" bash "$SCRIPT" record-preview <<< $'expo-go\n2.32.19 exp://192.168.1.42:8081 code 482913 user@example.com\nlan\ny\ny\n' 2>&1) || rc=$?
-assert_eq "$rc" "0" "record-preview passes when client, live reload, touch, and reconnect are confirmed"
-res8=$(cat "$HOME_8/taba8-issue-9-results.md")
-assert_contains "$res8" "## preview: PASS" "records preview PASS"
-assert_contains "$res8" "PASS client: Expo Go (2.32.19" "records client and version"
-assert_contains "$res8" "PASS network: LAN (same trusted network)" "records network mode"
-assert_contains "$res8" "PASS live-reload: PC edit appeared on tablet and touch interaction worked" "records live reload and touch"
-assert_contains "$res8" "PASS reconnect: preview reconnected after closing and reopening" "records reconnect"
-assert_not_contains "$res8" "192.168.1.42" "redacts private IPv4 address"
-assert_not_contains "$res8" "exp://" "redacts exp:// URL"
-assert_not_contains "$res8" "482913" "redacts 6-digit connection code"
-assert_not_contains "$res8" "user@example.com" "redacts email address"
+run_case $'expo-go\n2.32.19 exp://192.168.1.42:8081 ::1 abc-def.exp.direct code 482913 user@example.com\nlan\nWSL2 mirrored networking\ny\ny\ny\ny\n' record-preview
+assert_eq "$RC" "0" "record-preview passes when all checks are confirmed"
+assert_contains "$RES" "## preview: PASS" "records preview PASS"
+assert_contains "$RES" "PASS client: Expo Go (2.32.19" "records client and version"
+assert_contains "$RES" "PASS network: LAN (same trusted network)" "records network mode"
+assert_contains "$RES" "NOTE prerequisites: WSL2 mirrored networking" "records redacted prerequisites"
+assert_contains "$RES" "PASS metro-direct: tablet connected to Metro independently of T3 Connect (native builds kept on PC)" "records direct Metro check"
+assert_contains "$RES" "PASS live-reload: PC edit appeared on the tablet" "records live reload"
+assert_contains "$RES" "PASS touch: touch interaction worked on the updated screen" "records touch interaction"
+assert_contains "$RES" "PASS reconnect: preview reconnected after closing and reopening" "records reconnect"
+assert_not_contains "$RES" "192.168.1.42" "redacts private IPv4 address"
+assert_not_contains "$RES" "::1" "redacts leading-colon IPv6 address"
+assert_not_contains "$RES" "abc-def.exp.direct" "redacts bare exp.direct tunnel hostname"
+assert_not_contains "$RES" "exp://" "redacts exp:// URL"
+assert_not_contains "$RES" "482913" "redacts 6-digit connection code"
+assert_not_contains "$RES" "user@example.com" "redacts email address"
 
-HOME_9="$TMP/home-9"; mkdir -p "$HOME_9"
-rc=0
-out=$(HOME="$HOME_9" bash "$SCRIPT" record-preview <<< $'dev-build\n1.0.0\ntunnel\ny\nn\n' 2>&1) || rc=$?
-assert_eq "$rc" "1" "record-preview fails when reconnect is declined"
-assert_contains "$(cat "$HOME_9/taba8-issue-9-results.md")" "## preview: FAIL" "records preview FAIL on declined reconnect"
+run_case $'dev-build\n1.0.0\ntunnel\nnone\ny\ny\nn\ny\n' record-preview
+assert_eq "$RC" "1" "record-preview fails separately when touch interaction is declined"
+assert_contains "$RES" "FAIL touch" "records touch failure distinctly from live-reload"
+
+run_case $'dev-build\n1.0.0\ntunnel\nnone\ny\ny\ny\nn\n' record-preview
+assert_eq "$RC" "1" "record-preview fails when reconnect is declined"
+assert_contains "$RES" "## preview: FAIL" "records preview FAIL on declined reconnect"
 
 printf 'usage\n'
-rc=0
-out=$(bash "$SCRIPT" bogus 2>&1) || rc=$?
-assert_eq "$rc" "2" "rejects unknown subcommand"
+run_case "" bogus
+assert_eq "$RC" "2" "rejects unknown subcommand"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

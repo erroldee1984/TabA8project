@@ -6,13 +6,14 @@
 #
 #   scripts/issue-9-expo-preview.sh preflight DIR
 #                     verify DIR is an Expo project, report SDK version and client
-#                     hint (Expo Go vs development build), and note WSL2 networking
+#                     hint (Expo Go vs development build), and note networking rules
 #   scripts/issue-9-expo-preview.sh check-metro [URL]
 #                     verify Metro responds packager-status:running on a loopback URL
-#                     (default http://127.0.0.1:8081/status), independent of T3 Connect
+#                     (default http://127.0.0.1:8081/status)
 #   scripts/issue-9-expo-preview.sh record-preview
-#                     record client used, network mode, live-reload + touch confirmation,
-#                     and close/reopen reconnect confirmation (redacted)
+#                     record client used, network mode and prerequisites, direct Metro
+#                     connection (independent of T3 Connect), live reload, touch
+#                     interaction, and close/reopen reconnect (redacted)
 #
 # Results go to ~/taba8-issue-9-results.md without project names, IPs, URLs or codes.
 
@@ -27,7 +28,7 @@ pass() { RESULT_LINES+=("PASS $1"); printf '  PASS %s\n' "$1"; }
 note() { RESULT_LINES+=("NOTE $1"); printf '  NOTE %s\n' "$1"; }
 say()  { printf '\n▸ %s\n' "$1"; }
 
-usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 bad_usage() { printf '%s\n\n' "$1" >&2; usage >&2; exit 2; }
 
 record() {
@@ -46,13 +47,19 @@ die() {
   exit 1
 }
 
+require_node() {
+  command -v node >/dev/null 2>&1 || die "node: node is not installed" "Install Node.js on the home PC before running this script."
+}
+
 redact_line() {
   node -e '
     let s = process.argv[1] || "";
-    s = s.replace(/\b(?:exp|https?):\/\/[^\s]+/gi, "[redacted-url]");
+    s = s.replace(/\b(?:exp|https?|file):\/\/[^\s]+/gi, "[redacted-url]");
+    s = s.replace(/\bfile:[^\s]+/gi, "[redacted-path]");
     s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
+    s = s.replace(/\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:exp\.direct|ngrok\.io|trycloudflare\.com)(?::\d+)?(?:\/[^\s]*)?/gi, "[redacted-host]");
     s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "[redacted-ip]");
-    s = s.replace(/\b(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\b/g, "[redacted-ip]");
+    s = s.replace(/(^|[\s(\[])(?:::|(?:[0-9a-fA-F]{1,4}:){1,7}:|[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){2,7})(?:[0-9a-fA-F:.]*)(?=$|[\s),\]])/g, "$1[redacted-ip]");
     s = s.replace(/\b\d{6}\b/g, "[redacted-code]");
     s = s.replace(/\s+/g, " ").trim();
     process.stdout.write(s);
@@ -68,35 +75,46 @@ require_loopback_url() {
 cmd_preflight() {
   STEP=preflight
   (( $# == 1 )) || bad_usage "Usage: scripts/issue-9-expo-preview.sh preflight DIR"
-  local dir="$1" pkg="$1/package.json" parsed="" expo_ver="" has_dev_client=""
+  local dir="$1" pkg="$1/package.json" parsed="" rc=0 expo_ver="" has_dev_client=""
+  require_node
   [[ -d "$dir" && -f "$pkg" ]] ||
     die "expo: package.json not found in project directory" "Point to an Expo project directory containing package.json."
 
   say "Checking Expo project metadata"
-  if ! parsed=$(node -e '
+  parsed=$(node -e '
     const fs = require("node:fs");
-    const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    let p;
+    try {
+      p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    } catch {
+      process.exit(3);
+    }
     const deps = Object.assign({}, p.dependencies, p.devDependencies);
     const expo = typeof deps.expo === "string" ? deps.expo.trim() : "";
     const devClient = typeof deps["expo-dev-client"] === "string" ? "yes" : "no";
     if (!expo) process.exit(2);
     process.stdout.write(expo + "\t" + devClient);
-  ' "$pkg" 2>/dev/null); then
-    die "expo: no expo dependency found in package.json" "Choose an Expo project (with expo in dependencies) before starting Metro."
-  fi
+  ' "$pkg" 2>/dev/null) || rc=$?
+
+  case "$rc" in
+    0) ;;
+    3) die "expo: package.json is not valid JSON" "Fix syntax errors in package.json before starting Metro." ;;
+    2) die "expo: no expo dependency found in package.json" "Choose an Expo project (with expo in dependencies) before starting Metro." ;;
+    *) die "expo: failed to read package.json" "Verify package.json is readable." ;;
+  esac
 
   IFS=$'\t' read -r expo_ver has_dev_client <<< "$parsed"
+  expo_ver=$(redact_line "$expo_ver")
   pass "expo: $expo_ver"
   if [[ "$has_dev_client" == "yes" ]]; then
     pass "client-hint: development build (expo-dev-client present)"
   else
-    pass "client-hint: Expo Go"
+    pass "client-hint: Expo Go (unless unsupported native modules require a development build)"
   fi
 
+  note "network: keep both PC and tablet on the same trusted Wi-Fi network and keep native builds on the PC"
   if [[ -r /proc/version ]] && grep -qi microsoft /proc/version 2>/dev/null; then
-    note "network: WSL2 detected; use mirrored networking/LAN forwarding or npx expo start --tunnel if the tablet cannot reach WSL2 directly"
-  else
-    note "network: keep both PC and tablet on the same trusted Wi-Fi network; keep native builds on the PC"
+    note "wsl2: WSL2 detected; use mirrored networking/LAN forwarding or npx expo start --tunnel if the tablet cannot reach WSL2 directly"
   fi
 
   record PASS
@@ -115,14 +133,16 @@ cmd_check_metro() {
   body="${body//$'\n'/}"
   [[ "$body" == "packager-status:running" ]] ||
     die "metro: unexpected status response (expected packager-status:running)" "Confirm Metro is running on this port and not another dev server."
-  pass "metro: packager-status:running (verified independently of T3 Connect)"
+  pass "metro: local Metro responded packager-status:running"
   record PASS
 }
 
 cmd_record_preview() {
   STEP=preview
   (( $# == 0 )) || bad_usage "Usage: scripts/issue-9-expo-preview.sh record-preview"
-  local client_raw="" client_label="" version_raw="" version_clean="" net_raw="" net_label="" live_ok="" recon_ok=""
+  require_node
+  local client_raw="" client_label="" version_raw="" version_clean="" net_raw="" net_label=""
+  local prereq_raw="" prereq_clean="" direct_ok="" live_ok="" touch_ok="" recon_ok=""
   say "Recording on-tablet Expo preview verification"
 
   printf 'Which client opened the preview? [expo-go / dev-build]: '
@@ -151,10 +171,27 @@ cmd_record_preview() {
   esac
   pass "network: $net_label"
 
-  printf 'Did a visible edit on the PC appear on the tablet and did touch interaction work? [y/N] '
+  printf 'Network prerequisites used (optional, e.g. Windows firewall port 8081 / WSL2 mirrored / none): '
+  read -r prereq_raw || true
+  prereq_clean=$(redact_line "$prereq_raw")
+  if [[ -n "$prereq_clean" ]]; then
+    note "prerequisites: $prereq_clean"
+  fi
+
+  printf 'Did the tablet connect to Metro independently of T3 Connect (with native builds kept on the PC)? [y/N] '
+  read -r direct_ok || true
+  [[ "$direct_ok" =~ ^[Yy] ]] || die "metro-direct: independent Metro connection was not confirmed"
+  pass "metro-direct: tablet connected to Metro independently of T3 Connect (native builds kept on PC)"
+
+  printf 'Did a visible edit on the PC appear on the tablet? [y/N] '
   read -r live_ok || true
-  [[ "$live_ok" =~ ^[Yy] ]] || die "live-reload: PC edit or touch interaction was not confirmed on the tablet"
-  pass "live-reload: PC edit appeared on tablet and touch interaction worked"
+  [[ "$live_ok" =~ ^[Yy] ]] || die "live-reload: PC edit did not appear on the tablet"
+  pass "live-reload: PC edit appeared on the tablet"
+
+  printf 'Did touch interaction work on the updated screen? [y/N] '
+  read -r touch_ok || true
+  [[ "$touch_ok" =~ ^[Yy] ]] || die "touch: touch interaction was not confirmed on the updated screen"
+  pass "touch: touch interaction worked on the updated screen"
 
   printf 'After closing and reopening the preview on the tablet, did it reconnect cleanly? [y/N] '
   read -r recon_ok || true

@@ -15,7 +15,7 @@
 #                     connection (independent of T3 Connect), live reload, touch
 #                     interaction, and close/reopen reconnect (redacted)
 #
-# Results go to ~/taba8-issue-9-results.md without project names, IPs, URLs or codes.
+# Results go to ~/taba8-issue-9-results.md without project names, paths, IPs, URLs, emails, tunnel hosts or codes.
 
 set -euo pipefail
 

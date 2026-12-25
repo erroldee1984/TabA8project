@@ -124,6 +124,17 @@ run_case "" preflight "$BAD_JSON_DIR"
 assert_eq "$RC" "1" "preflight fails on invalid package.json"
 assert_contains "$OUT" "FAIL expo: package.json is not valid JSON" "distinguishes invalid JSON from missing expo"
 
+UNREADABLE_DIR="$TMP/unreadable-json"
+mkdir -p "$UNREADABLE_DIR"
+printf '{"dependencies":{"expo":"~54.0.0"}}\n' > "$UNREADABLE_DIR/package.json"
+chmod 000 "$UNREADABLE_DIR/package.json"
+if [[ ! -r "$UNREADABLE_DIR/package.json" ]]; then
+  run_case "" preflight "$UNREADABLE_DIR"
+  assert_eq "$RC" "1" "preflight fails on unreadable package.json"
+  assert_contains "$OUT" "FAIL expo: failed to read package.json" "distinguishes unreadable package.json from invalid JSON"
+fi
+chmod 644 "$UNREADABLE_DIR/package.json"
+
 NULL_JSON_DIR="$TMP/null-json"
 mkdir -p "$NULL_JSON_DIR"
 printf 'null\n' > "$NULL_JSON_DIR/package.json"
@@ -159,6 +170,14 @@ run_case "" preflight "$LINK_DEP_DIR"
 assert_eq "$RC" "0" "preflight redacts link: expo dependency"
 assert_not_contains "$RES" "secret-app" "does not leak link: dependency path"
 assert_not_contains "$RES" "link:" "does not leak link: prefix"
+
+SCP_DEP_DIR="$TMP/scp-dep"
+mkdir -p "$SCP_DEP_DIR"
+printf '{"dependencies":{"expo":"git@github.com:org/secret-scp.git"}}\n' > "$SCP_DEP_DIR/package.json"
+run_case "" preflight "$SCP_DEP_DIR"
+assert_eq "$RC" "0" "preflight redacts SCP git expo dependency"
+assert_not_contains "$RES" "secret-scp" "does not leak SCP git repo path"
+assert_not_contains "$RES" "git@github.com" "does not leak SCP git host"
 
 printf 'check-metro\n'
 run_case "" check-metro "$METRO_OK"
@@ -226,6 +245,32 @@ assert_not_contains "$RES" "abc-def.exp.direct" "redacts exp.direct tunnel hostn
 assert_contains "$RES" "WSL2/LAN" "preserves non-path slash text"
 assert_contains "$RES" "demo.ngrok.io" "leaves non-exp.direct ngrok hostname unredacted"
 assert_contains "$RES" "demo.trycloudflare.com" "leaves non-exp.direct trycloudflare hostname unredacted"
+
+IP_PATH_INPUT=$(cat <<'EOF'
+expo-go
+192.168.1.42:8081/ip-port-path 192.168.1.42/ip-path [fe80::1%eth0]:8081/brk-path ::ffff:192.168.1.42:8081/mapped-path ::1/loop-path ::/bare-path 2001:db8::1/v6-path
+lan
+WSL2;/home/alice/semi-path {/home/alice/brace-path} </home/alice/angle-path> git@github.com:org/secret-scp.git
+y
+y
+y
+y
+EOF
+)
+run_case "$IP_PATH_INPUT" record-preview
+assert_eq "$RC" "0" "record-preview redacts scheme-less IP paths, delimited paths, and SCP git remotes"
+assert_not_contains "$RES" "ip-port-path" "redacts path after IPv4:port"
+assert_not_contains "$RES" "ip-path" "redacts path after IPv4"
+assert_not_contains "$RES" "brk-path" "redacts path after bracketed IPv6:port"
+assert_not_contains "$RES" "mapped-path" "redacts path after IPv4-mapped IPv6:port"
+assert_not_contains "$RES" "loop-path" "redacts path after ::1"
+assert_not_contains "$RES" "bare-path" "redacts path after ::"
+assert_not_contains "$RES" "v6-path" "redacts path after IPv6"
+assert_not_contains "$RES" "semi-path" "redacts semicolon-delimited POSIX path"
+assert_not_contains "$RES" "brace-path" "redacts brace-delimited POSIX path"
+assert_not_contains "$RES" "angle-path" "redacts angle-bracket-delimited POSIX path"
+assert_not_contains "$RES" "secret-scp" "redacts SCP git remote path"
+assert_not_contains "$RES" "git@github.com" "redacts SCP git remote host"
 
 for alias in expogo "expo go" devbuild "dev build" "development build"; do
   run_case "${alias}"$'\n1.0.0\nlan\nnone\ny\ny\ny\ny\n' record-preview

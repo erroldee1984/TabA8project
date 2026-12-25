@@ -55,15 +55,16 @@ redact_line() {
   node -e '
     let s = process.argv[1] || "";
     s = s.replace(/\b(?:exps?|https?|wss?|file|git(?:\+(?:ssh|https?))?|ssh):\/\/[^\s),;"\x27]*[^\s.,;)"\x27]/gi, "[redacted-url]");
+    s = s.replace(/\bgit@[A-Za-z0-9.-]+:[^\s),;"\x27]+/gi, "[redacted-url]");
     s = s.replace(/\b(?:file|link|portal):[^\s),;"\x27]+/gi, "[redacted-path]");
     s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
     s = s.replace(/\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.exp\.direct(?::\d+)?(?:\/[^\s),;"\x27]*)?/gi, "[redacted-host]");
-    s = s.replace(/\[(?:[0-9a-fA-F]*:)+(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]+|:)(?:%[A-Za-z0-9._-]+)?\](?::\d+)?(?:\/\d{1,3})?/g, "[redacted-ip]");
-    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::(?:[0-9a-fA-F:]*:)?|(?:[0-9a-fA-F]{1,4}:){3,7})(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:%[A-Za-z0-9._-]+)?(?:\/\d{1,3})?(?![A-Za-z0-9:])/g, "[redacted-ip]");
-    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::[0-9a-fA-F:]+|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}|::(?=%[A-Za-z0-9._-]+|\/\d{1,3}|$|[\s),;"\x27\]\}]))(?:%[A-Za-z0-9._-]+)?(?:\/\d{1,3})?(?![A-Za-z0-9:])/g, "[redacted-ip]");
-    s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/\d{1,2})?\b/g, "[redacted-ip]");
+    s = s.replace(/\[(?:[0-9a-fA-F]*:)+(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]+|:)(?:%[A-Za-z0-9._-]+)?\](?::\d+)?(?:\/[^\s),;"\x27]*)?/g, "[redacted-ip]");
+    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::(?:[0-9a-fA-F:]*:)?|(?:[0-9a-fA-F]{1,4}:){3,7})(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:%[A-Za-z0-9._-]+)?(?:\/[^\s),;"\x27]*)?(?![A-Za-z0-9:])/g, "[redacted-ip]");
+    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::[0-9a-fA-F:]+|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}|::(?=%[A-Za-z0-9._-]+|\/|$|[\s),;"\x27\]\}]))(?:%[A-Za-z0-9._-]+)?(?:\/[^\s),;"\x27]*)?(?![A-Za-z0-9:])/g, "[redacted-ip]");
+    s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/[^\s),;"\x27]*)?/g, "[redacted-ip]");
     s = s.replace(/(?<![A-Za-z0-9._-])(?:[A-Za-z]:[\\/]|\\\\|~[A-Za-z0-9._-]*\/|\.\.?\/)[^\s),;"\x27]+/g, "[redacted-path]");
-    s = s.replace(/(^|[\s(=:,"[\x27])\/[^\s),;"\x27]+/g, "$1[redacted-path]");
+    s = s.replace(/(^|[\s(=:,"[\x27;{<])\/[^\s),;"\x27}>]+/g, "$1[redacted-path]");
     s = s.replace(/\b\d{6}\b/g, "[redacted-code]");
     s = s.replace(/\s+/g, " ").trim();
     process.stdout.write(s);
@@ -87,9 +88,14 @@ cmd_preflight() {
   say "Checking Expo project metadata"
   parsed=$(node -e '
     const fs = require("node:fs");
-    let p;
+    let raw, p;
     try {
-      p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      raw = fs.readFileSync(process.argv[1], "utf8");
+    } catch {
+      process.exit(4);
+    }
+    try {
+      p = JSON.parse(raw);
     } catch {
       process.exit(3);
     }

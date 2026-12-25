@@ -9,7 +9,7 @@
 # install sets up:
 #   - the Termux packages proot-distro, git, nano, curl
 #   - a PRoot-Distro guest "webdev" from the official node:24-bookworm-slim image
-#   - taba8-check (workspace-check.sh), taba8-nextjs (nextjs-sqlite-check.sh), taba8-agy (antigravity-trial.sh) and taba8-handoff (git-handoff.sh) inside the guest, plus a Termux copy of taba8-check for the fallback
+#   - taba8-check (workspace-check.sh), taba8-nextjs (nextjs-sqlite-check.sh), taba8-agy (antigravity-trial.sh), taba8-handoff (git-handoff.sh) and taba8-datasource (data-source-check.sh) inside the guest, plus a Termux copy of taba8-check for the fallback
 #   - a `webdev` command that logs in to the guest as the normal node user
 
 set -euo pipefail
@@ -22,6 +22,7 @@ CHECKER="$HERE/workspace-check.sh"
 NEXTJS_CHECKER="$HERE/nextjs-sqlite-check.sh"
 AGY_CHECKER="$HERE/antigravity-trial.sh"
 HANDOFF="$HERE/git-handoff.sh"
+DATASOURCE_CHECKER="$HERE/data-source-check.sh"
 RESULTS="$HOME/taba8-issue-3-results.md"
 
 FAILED=0
@@ -114,6 +115,8 @@ install_all() {
     bash -c 'cat > /usr/local/bin/taba8-agy && chmod 755 /usr/local/bin/taba8-agy' < "$AGY_CHECKER"
   step "copy the Git handoff command into the guest" proot-distro login "$GUEST" -- \
     bash -c 'cat > /usr/local/bin/taba8-handoff && chmod 755 /usr/local/bin/taba8-handoff' < "$HANDOFF"
+  step "copy the data-source checker into the guest" proot-distro login "$GUEST" -- \
+    bash -c 'cat > /usr/local/bin/taba8-datasource && chmod 755 /usr/local/bin/taba8-datasource' < "$DATASOURCE_CHECKER"
   step "check the guest tools" proot-distro login "$GUEST" --user node -- taba8-check tools
   cat <<'EOF'
 

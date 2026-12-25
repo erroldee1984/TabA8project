@@ -21,8 +21,16 @@ STUBS="$TMP/stubs"; mkdir -p "$STUBS"
 # Package managers log their arguments; `test` runs the project's own check.sh.
 cat > "$STUBS/corepack" <<'STUB'
 #!/usr/bin/env bash
+# Like real corepack, only `enable` gives scripts a `pnpm` command.
+if [[ "$1" == enable ]]; then
+  printf '#!/usr/bin/env bash\nexec corepack pnpm "$@"\n' > "$3/pnpm"; chmod +x "$3/pnpm"; exit 0
+fi
 echo "$* [verify=${pnpm_config_verify_deps_before_run:-}]" >> "$STUB_LOG"
-[[ " $* " == *" install "* ]] && { [[ "${STUB_INSTALL_FAIL:-}" == 1 ]] && exit 1; mkdir -p node_modules; echo x > node_modules/x; exit 0; }
+if [[ " $* " == *" install "* ]]; then
+  # A failing pnpm can write into the project, as with unapproved build scripts.
+  [[ "${STUB_INSTALL_FAIL:-}" == 1 ]] && { echo placeholder >> greeting.txt; echo placeholder > new-settings.yaml; exit 1; }
+  mkdir -p node_modules; echo x > node_modules/x; exit 0
+fi
 if [[ " $* " == *" --filter "* && " $* " != *"acme/core"* ]]; then
   [[ " $* " == *" --fail-if-no-match "* ]] && exit 1; echo "No projects matched the filters"; exit 0
 fi
@@ -30,6 +38,8 @@ fi
 [[ " $* " == *" test"* ]] && exec bash ./check.sh
 exit 0
 STUB
+# The tablet has no pnpm of its own; this hides any on the test machine.
+printf '#!/bin/sh\necho "pnpm: not found" >&2\nexit 127\n' > "$STUBS/pnpm"
 cat > "$STUBS/npm" <<'STUB'
 #!/usr/bin/env bash
 echo "npm $*" >> "$STUB_LOG"
@@ -283,8 +293,13 @@ new_world nolock README; start x
 eq  "stops without a lockfile" "$RC" "1"
 new_world inst; STUB_INSTALL_FAIL=1 start x
 eq  "stops when the install fails" "$RC" "1"
+eq  "leaves nothing a failed install wrote" "$(git -C "$CLONE" status --porcelain)" ""
 start x
 eq  "can retry the same name after a failed start" "$RC" "0"
+new_world calls; echo 'pnpm --version && echo checked' > "$PC/shop/check.sh"
+g -C "$PC/shop" commit -qam "Test script calls pnpm"; g -C "$PC/shop" push -q origin HEAD:main
+start x
+eq  "runs a test script that itself calls pnpm" "$RC" "0"
 
 echo "ways out of a refusal"
 # follow NAME: run the commands the last refusal printed, as the owner would.

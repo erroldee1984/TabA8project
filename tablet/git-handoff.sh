@@ -108,8 +108,14 @@ package_manager() {
 }
 
 # Corepack runs the exact pnpm version the project names; newer Node drops it.
+# Its temporary shim lets the project's own scripts call `pnpm` too.
 run_pnpm() {
-  if command -v corepack >/dev/null 2>&1; then corepack pnpm "$@"; else pnpm "$@"; fi
+  command -v corepack >/dev/null 2>&1 || { pnpm "$@"; return; }
+  local shim rc=0
+  shim=$(mktemp -d) || return
+  { corepack enable --install-directory "$shim" pnpm && PATH="$shim:$PATH" pnpm "$@"; } || rc=$?
+  rm -rf "$shim"
+  return "$rc"
 }
 
 # check_node: compare this Node with .nvmrc, .node-version and engines.node.
@@ -129,18 +135,22 @@ check_node() {
 }
 
 install_deps() {
-  local pm filters=()
+  local pm failed="" filters=()
   pm=$(package_manager)
   say "Installing dependencies from the lockfile"
   case "$pm" in
     pnpm)
       [[ -n "$PACKAGE" ]] && filters=(--filter . --filter "$PACKAGE...")
       # Android blocks hard links, so copy files out of the pnpm store.
-      run_pnpm install --frozen-lockfile --package-import-method=copy "${filters[@]}" ||
-        die "install: pnpm failed" ;;
-    npm) npm ci || die "install: npm ci failed" ;;
+      run_pnpm install --frozen-lockfile --package-import-method=copy "${filters[@]}" || failed=pnpm ;;
+    npm) npm ci || failed="npm ci" ;;
     *) die "install: no pnpm or npm lockfile in the project" ;;
   esac
+  if [[ -n "$failed" ]]; then
+    # The tree was clean before the install, so these changes are all its own.
+    git checkout -q -- . && git clean -fdq
+    die "install: $failed failed"
+  fi
   pass "install: $pm, from the lockfile, on $(node -p 'process.platform + " " + process.arch')"
 }
 

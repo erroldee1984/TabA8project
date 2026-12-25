@@ -33,22 +33,26 @@ make_repo() {
 *.sqlite-shm
 *.sqlite-journal
 EOF
-  printf 'VITE_SUPABASE_URL=https://dev-proj.supabase.co\nVITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_demo_key\n' > "$dir/.env.local"
+  printf '# SUPABASE_SERVICE_ROLE_KEY=commented-out-is-ignored\nVITE_SUPABASE_URL=https://dev-proj.supabase.co\nVITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_demo_key\n' > "$dir/.env.local"
   printf 'ok\n' > "$dir/README.md"
   git -C "$dir" add .gitignore README.md
   git -C "$dir" commit -q -m "init"
 }
 
-# Start a real local HTTP server serving synthetic JSON for check-sqlite / check-reconnect
 start_fixture_server() {
   local port_file="$TMP/port"
   node -e '
     const http = require("node:http");
     const fs = require("node:fs");
     const server = http.createServer((req, res) => {
-      if (req.url === "/__dev/sqlite/quick-view?period=today") {
+      if (req.url === "/__dev/sqlite/sample") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ current: { sales: 123456 }, source: "sqlite" }));
+        res.end(JSON.stringify({ total: 123456, source: "sqlite" }));
+        return;
+      }
+      if (req.url === "/__dev/sqlite/empty") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
         return;
       }
       if (req.url === "/probe-ok") {
@@ -73,7 +77,8 @@ start_fixture_server() {
 
 PORT=""
 start_fixture_server
-FIXTURE_URL="http://127.0.0.1:$PORT/__dev/sqlite/quick-view?period=today"
+FIXTURE_URL="http://127.0.0.1:$PORT/__dev/sqlite/sample"
+EMPTY_URL="http://127.0.0.1:$PORT/__dev/sqlite/empty"
 ONLINE_PROBE="http://127.0.0.1:$PORT/probe-ok"
 OFFLINE_PROBE="http://127.0.0.1:1/unreachable"
 
@@ -85,7 +90,7 @@ make_repo "$REPO_OK"
 
 rc=0
 out=$(HOME="$HOME_OK" bash "$SCRIPT" preflight "$REPO_OK" 2>&1) || rc=$?
-assert_eq "$rc" "0" "preflight passes on a repo with SQLite gitignore and publishable key only"
+assert_eq "$rc" "0" "preflight passes on a repo with SQLite gitignore, publishable key, and commented env line"
 results=$(cat "$HOME_OK/taba8-issue-8-results.md")
 assert_contains "$results" "## preflight: PASS" "records preflight PASS"
 assert_contains "$results" "PASS gitignore: SQLite database and journal files ignored" "records gitignore PASS"
@@ -104,6 +109,18 @@ out=$(HOME="$HOME_NOWAL" bash "$SCRIPT" preflight "$REPO_NO_WAL" 2>&1) || rc=$?
 assert_eq "$rc" "1" "preflight fails when SQLite WAL/journal files are not gitignored"
 assert_contains "$out" "FAIL gitignore" "reports gitignore failure"
 
+# Untracked sqlite inside an unignored subdirectory fails preflight
+REPO_SUBDIR="$TMP/repo-subdir"
+HOME_SUBDIR="$TMP/home-subdir"
+mkdir -p "$HOME_SUBDIR"
+make_repo "$REPO_SUBDIR"
+mkdir -p "$REPO_SUBDIR/unignored dir"
+touch "$REPO_SUBDIR/unignored dir/my db.db"
+rc=0
+out=$(HOME="$HOME_SUBDIR" bash "$SCRIPT" preflight "$REPO_SUBDIR" 2>&1) || rc=$?
+assert_eq "$rc" "1" "preflight catches untracked database file inside an unignored subdirectory with spaces"
+assert_contains "$out" "FAIL git-clean" "reports git-clean failure for nested db file"
+
 # Privileged service_role key in .env.local fails preflight
 REPO_BAD_ENV="$TMP/repo-bad-env"
 HOME_BADENV="$TMP/home-badenv"
@@ -116,42 +133,54 @@ assert_eq "$rc" "1" "preflight fails when a service_role key is present in .env.
 assert_contains "$out" "FAIL credentials" "reports credential failure"
 assert_not_contains "$(cat "$HOME_BADENV/taba8-issue-8-results.md")" "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" "never writes leaked token to results"
 
-printf 'check-sqlite (offline)\n'
-# Fails while still online
+printf 'check-hosted (online)\n'
 rc=0
-out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "$FIXTURE_URL" 2>&1) || rc=$?
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-hosted "$REPO_OK" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "1" "check-hosted fails while offline"
+
+rc=0
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-hosted "$REPO_OK" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "0" "check-hosted passes online when hosted dev read is confirmed"
+results=$(cat "$HOME_OK/taba8-issue-8-results.md")
+assert_contains "$results" "## hosted-online: PASS" "records hosted-online PASS"
+assert_contains "$results" "PASS hosted: screen displayed hosted development data with active-source indicator" "records hosted confirmation"
+
+printf 'check-sqlite (offline)\n'
+rc=0
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "$FIXTURE_URL" <<< $'y\n' 2>&1) || rc=$?
 assert_eq "$rc" "1" "check-sqlite refuses when the device is still online"
 assert_contains "$out" "FAIL offline" "reports online refusal"
 
-# Passes when offline and SQLite files are gitignored
-touch "$REPO_OK/quickview.sqlite" "$REPO_OK/quickview.sqlite-wal" "$REPO_OK/quickview.sqlite-shm"
 rc=0
-out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "$FIXTURE_URL" 2>&1) || rc=$?
-assert_eq "$rc" "0" "check-sqlite passes offline when endpoint returns JSON and SQLite files stay ignored"
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "$EMPTY_URL" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "1" "check-sqlite rejects empty JSON object fixtures"
+assert_contains "$out" "FAIL sqlite" "reports empty fixture failure"
+
+touch "$REPO_OK/sample.sqlite" "$REPO_OK/sample.sqlite-wal" "$REPO_OK/sample.sqlite-shm"
+rc=0
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "$FIXTURE_URL" <<< $'y\n' 2>&1) || rc=$?
+assert_eq "$rc" "0" "check-sqlite passes offline when endpoint returns non-empty JSON and screen is confirmed"
 results=$(cat "$HOME_OK/taba8-issue-8-results.md")
 assert_contains "$results" "## sqlite-offline: PASS" "records sqlite-offline PASS"
 assert_contains "$results" "PASS offline: no network before or after fixture read" "records offline PASS"
-assert_contains "$results" "PASS sqlite: local endpoint returned synthetic JSON fixture" "records fixture PASS"
+assert_contains "$results" "PASS sqlite: local endpoint returned non-empty JSON fixture" "records fixture PASS"
+assert_contains "$results" "PASS sqlite-ui: screen displayed distinguishable synthetic fixture with active-source indicator" "records sqlite UI confirmation"
 assert_contains "$results" "PASS git-clean: no untracked SQLite or journal files" "records git-clean PASS"
 assert_not_contains "$results" "$FIXTURE_URL" "does not leak local URL or port in results"
 
-# Refuses non-loopback URL
 rc=0
-out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "https://example.com/api" 2>&1) || rc=$?
+out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-sqlite "$REPO_OK" "https://example.com/api" <<< $'y\n' 2>&1) || rc=$?
 assert_eq "$rc" "2" "check-sqlite rejects non-loopback URLs"
 
 printf 'check-reconnect (online)\n'
-# Fails while still offline
 rc=0
 out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$OFFLINE_PROBE" bash "$SCRIPT" check-reconnect "$REPO_OK" "$FIXTURE_URL" <<< $'y\ny\n' 2>&1) || rc=$?
 assert_eq "$rc" "1" "check-reconnect fails while still offline"
 
-# Fails if owner declines confirmation
 rc=0
 out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-reconnect "$REPO_OK" "$FIXTURE_URL" <<< $'y\nn\n' 2>&1) || rc=$?
 assert_eq "$rc" "1" "check-reconnect fails when hosted restoration is not confirmed"
 
-# Passes when online and owner confirms both persistence and explicit switch back
 rc=0
 out=$(HOME="$HOME_OK" TABA8_OFFLINE_PROBE="$ONLINE_PROBE" bash "$SCRIPT" check-reconnect "$REPO_OK" "$FIXTURE_URL" <<< $'y\ny\n' 2>&1) || rc=$?
 assert_eq "$rc" "0" "check-reconnect passes when online and both checks are confirmed"

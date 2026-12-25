@@ -288,7 +288,9 @@ Results build up in `~/taba8-issue-7-results.md` on each machine, without reposi
 
 ```sh
 taba8-datasource preflight ~/projects/REPO                  # checks SQLite/journal .gitignore and no privileged keys
-# Start the local dev server and verify hosted dev data online, then turn off Wi-Fi and switch the screen to SQLite:
+# Start the local dev server online and confirm hosted dev data with its active-source indicator:
+taba8-datasource check-hosted ~/projects/REPO
+# Turn off Wi-Fi and switch the screen to SQLite:
 taba8-datasource check-sqlite ~/projects/REPO http://127.0.0.1:PORT/LOCAL_SQLITE_ROUTE
 # Turn Wi-Fi back on, confirm SQLite persisted with no upload, then switch back explicitly to Hosted:
 taba8-datasource check-reconnect ~/projects/REPO http://127.0.0.1:PORT/LOCAL_SQLITE_ROUTE

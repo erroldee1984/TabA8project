@@ -8,9 +8,13 @@
 #   taba8-datasource preflight DIR
 #                     verify SQLite + journal files are gitignored and no privileged
 #                     credentials are exposed in tracked files or local .env files
+#   taba8-datasource check-hosted DIR
+#                     while online, verify credentials and confirm the screen reads
+#                     hosted dev data with a visible active-source indicator
 #   taba8-datasource check-sqlite DIR URL
 #                     while offline, verify the local loopback SQLite endpoint returns
-#                     a synthetic JSON fixture and Git stays clean of database files
+#                     a non-empty JSON fixture, confirm the screen shows it, and verify
+#                     Git stays clean of database and journal files
 #   taba8-datasource check-reconnect DIR URL
 #                     once back online, verify the local endpoint, confirm SQLite
 #                     persisted without uploading, and confirm explicit switch back
@@ -28,7 +32,7 @@ RESULT_LINES=()
 pass() { RESULT_LINES+=("PASS $1"); printf '  PASS %s\n' "$1"; }
 say()  { printf '\n▸ %s\n' "$1"; }
 
-usage() { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 bad_usage() { printf '%s\n\n' "$1" >&2; usage >&2; exit 2; }
 
 record() {
@@ -76,7 +80,7 @@ require_loopback_url() {
 
 check_gitignore_sqlite() {
   local root="$1" sample
-  for sample in quickview.sqlite quickview.sqlite-wal quickview.sqlite-shm quickview.sqlite-journal; do
+  for sample in sample.sqlite sample.sqlite-wal sample.sqlite-shm sample.sqlite-journal; do
     git -C "$root" check-ignore -q --no-index "$sample" 2>/dev/null ||
       die "gitignore: SQLite database or journal files are not ignored" "Add *.sqlite, *.sqlite-wal, *.sqlite-shm, and *.sqlite-journal to .gitignore."
   done
@@ -84,24 +88,30 @@ check_gitignore_sqlite() {
 }
 
 check_git_clean_sqlite() {
-  local root="$1" dirty
-  dirty=$(git -C "$root" status --porcelain | awk '{print $NF}' | grep -E '\.(sqlite|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|db-journal)$' || true)
-  [[ -z "$dirty" ]] ||
+  local root="$1" entry path found=0
+  while IFS= read -r -d '' entry; do
+    path="${entry:3}"
+    if [[ "$path" =~ \.(sqlite|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|db-journal)$ ]]; then
+      found=1
+      break
+    fi
+  done < <(git -C "$root" status --porcelain -uall -z)
+  (( ! found )) ||
     die "git-clean: untracked or modified SQLite/journal files in Git status" "Exclude local database and journal files in .gitignore before continuing."
   pass "git-clean: no untracked SQLite or journal files"
 }
 
-# Scan local .env* files (excluding .env.example/.sample/.template) and tracked files
-# for privileged server-side keys or browser-exposed secrets.
+# Shared credential pattern: non-empty privileged server-side keys, browser-exposed secrets,
+# or MongoDB URIs with embedded passwords. Comment lines (# ...) are stripped before matching.
+CREDENTIAL_PATTERN='(SUPABASE_SERVICE_ROLE_KEY[[:space:]]*=[[:space:]]*[^[:space:]#]+|sb_secret_[A-Za-z0-9_]+|(VITE|NEXT_PUBLIC)_[A-Z0-9_]*(SERVICE_ROLE|SECRET|MONGODB_URI)[A-Z0-9_]*[[:space:]]*=[[:space:]]*[^[:space:]#]+|mongodb(\+srv)?://[^[:space:]/]+:[^[:space:]@]+@)'
+
 check_credentials() {
   local root="$1" found="" f
-  local pattern='(SUPABASE_SERVICE_ROLE_KEY|sb_secret_|(VITE|NEXT_PUBLIC)_[A-Z0-9_]*(SERVICE_ROLE|SECRET|MONGODB_URI)[A-Z0-9_]*=[^[:space:]#]+|mongodb(\+srv)?://[^[:space:]/]+:[^[:space:]@]+@)'
-
   while IFS= read -r -d '' f; do
     case "$(basename "$f")" in
-      .env.example|.env.sample|.env.template) continue ;;
+      *.example|*.sample|*.template) continue ;;
     esac
-    if grep -Eq "$pattern" "$f" 2>/dev/null; then
+    if grep -Ev '^[[:space:]]*#' "$f" 2>/dev/null | grep -Eq "$CREDENTIAL_PATTERN"; then
       found="$f"
       break
     fi
@@ -111,7 +121,7 @@ check_credentials() {
     die "credentials: privileged credential detected in local env file" "Keep service_role keys, secret keys, and database passwords off the tablet and out of browser env vars."
   fi
 
-  if git -C "$root" grep -Eq '(sb_secret_|SUPABASE_SERVICE_ROLE_KEY[[:space:]]*=[[:space:]]*[^[:space:]#]+|mongodb(\+srv)?://[^[:space:]/]+:[^[:space:]@]+@)' -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' 2>/dev/null; then
+  if git -C "$root" grep -E "$CREDENTIAL_PATTERN" -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' 2>/dev/null | grep -Ev '^[^:]+:[[:space:]]*#' >/dev/null; then
     die "credentials: privileged credential detected in tracked repository files" "Remove privileged credentials from version control immediately."
   fi
 
@@ -127,9 +137,9 @@ fetch_sqlite_json() {
     const fs = require("node:fs");
     const raw = fs.readFileSync(0, "utf8");
     const data = JSON.parse(raw);
-    if (!data || typeof data !== "object") process.exit(1);
-  ' >/dev/null 2>&1 || die "sqlite: local endpoint did not return valid JSON"
-  pass "sqlite: local endpoint returned synthetic JSON fixture"
+    if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length === 0) process.exit(1);
+  ' >/dev/null 2>&1 || die "sqlite: local endpoint did not return a non-empty JSON object"
+  pass "sqlite: local endpoint returned non-empty JSON fixture"
 }
 
 cmd_preflight() {
@@ -144,16 +154,36 @@ cmd_preflight() {
   record PASS
 }
 
+cmd_check_hosted() {
+  STEP=hosted-online
+  (( $# == 1 )) || bad_usage "Usage: taba8-datasource check-hosted DIR"
+  local root reply=""
+  root=$(repo_root "$1")
+  say "Verifying hosted development data read (online)"
+  online || die "online: network is offline" "Connect Wi-Fi before running check-hosted."
+  pass "online: network connected"
+  check_credentials "$root"
+  printf '\nDoes the screen show the Hosted dev source indicator and return hosted development data? [y/N] '
+  read -r reply || true
+  [[ "$reply" =~ ^[Yy] ]] || die "hosted: screen did not confirm hosted development read"
+  pass "hosted: screen displayed hosted development data with active-source indicator"
+  record PASS
+}
+
 cmd_check_sqlite() {
   STEP=sqlite-offline
   (( $# == 2 )) || bad_usage "Usage: taba8-datasource check-sqlite DIR URL"
-  local root url
+  local root url reply=""
   root=$(repo_root "$1")
   url="$2"
   require_loopback_url "$url"
   say "Verifying offline synthetic SQLite fixture read"
   is_offline || die "offline: network is still reachable" "Turn off Wi-Fi on the tablet before running check-sqlite."
   fetch_sqlite_json "$url"
+  printf '\nDoes the screen show the local SQLite indicator and a distinguishable synthetic fixture? [y/N] '
+  read -r reply || true
+  [[ "$reply" =~ ^[Yy] ]] || die "sqlite-ui: screen did not confirm distinguishable synthetic fixture"
+  pass "sqlite-ui: screen displayed distinguishable synthetic fixture with active-source indicator"
   is_offline || die "offline: network came back during the check" "Keep Wi-Fi off until check-sqlite finishes."
   pass "offline: no network before or after fixture read"
   check_git_clean_sqlite "$root"
@@ -188,6 +218,7 @@ main() {
   (( $# )) && shift
   case "$cmd" in
     preflight) cmd_preflight "$@" ;;
+    check-hosted) cmd_check_hosted "$@" ;;
     check-sqlite) cmd_check_sqlite "$@" ;;
     check-reconnect) cmd_check_reconnect "$@" ;;
     -h|--help) usage ;;

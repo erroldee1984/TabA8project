@@ -254,7 +254,7 @@ If the compiler fails, confirm the platform and architecture above. Install depe
 cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install
 ```
 
-1. **Choose a project** with an npm or pnpm lockfile, already pushed to GitHub, with no sensitive data or production secrets in it. Its Node version must allow Node 24.
+1. **Choose a project** with an npm or pnpm lockfile and a `test` script, already pushed to GitHub, with no sensitive data or production secrets in it. Its Node version must allow Node 24. The `test` script is the check that the commands below run.
 2. **Create a token** on GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens**. Under **Repository access**, choose **Only select repositories** and pick the one project. Under **Permissions**, set **Contents** to **Read and write**. Set it to expire in 30 days or less. The tablet needs no other permission, SSH key or production secret.
 3. **On the tablet, online**, in the guest (`webdev`). The script asks for the token without showing it, clones a separate copy into `~/projects`, creates the branch `tablet/NAME`, installs from the lockfile and runs the check. For a monorepo, `--package` picks one workspace package. `--test` limits the check to matching tests.
 
@@ -276,11 +276,11 @@ cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install
    taba8-handoff push
    ```
 
-6. **On the PC**, inside its own clone, run the printed `receive` command. It confirms the commit is the one the tablet sent, shows the diff and reruns the check in a temporary folder, so work in progress on the PC is left alone. To continue there, run `git switch tablet/NAME`.
+6. **On the PC**, inside its own clone, run the printed `receive` command. It expects this repository at `~/TabA8project`, so change that path if yours differs. It confirms the commit is the one the tablet sent, shows the diff and reruns the check in a temporary folder, so work in progress on the PC is left alone. To continue there, run `git switch tablet/NAME`.
 
 **One branch, one machine.** Only the tablet commits to a `tablet/*` branch until it is pushed. After that the branch belongs to the PC, and the script refuses more commits to it on the tablet. For the next change run `start` with a new name, which begins from the latest default branch. The script never force-pushes. If the branch was changed elsewhere, `push` stops and overwrites nothing. Production builds and large test suites stay on the PC.
 
-**The token** is saved in `~/.config/taba8` in the guest. PRoot does not isolate it, so anything else running in Termux or the guest, including the Antigravity CLI, could read it. `taba8-handoff token` replaces it and `taba8-handoff forget` deletes it. Revoke it on GitHub if the tablet is lost. `termux-setup.sh backup` refuses to run while a token is saved, because backups go to shared storage. Those backups also include any private code in `~/projects`.
+**The token** is saved in `~/.config/taba8` in the guest. PRoot does not isolate it, so anything else running in Termux or the guest, including the Antigravity CLI, could read it. `taba8-handoff token`, run inside the project, replaces it and `taba8-handoff forget` deletes all saved tokens. Revoke it on GitHub if the tablet is lost. `termux-setup.sh backup` refuses to run while a token is saved, because backups go to shared storage. Those backups also include any private code in `~/projects`.
 
 Results build up in `~/taba8-issue-7-results.md` on each machine, without repository, branch or file names.
 

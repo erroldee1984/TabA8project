@@ -65,10 +65,11 @@ online() {
 }
 is_offline() { local rc=0; online || rc=$?; (( rc == 1 )); }
 
+REPO_ROOT=""
 repo_root() {
   local dir="${1:-}"
   [[ -n "$dir" && -d "$dir" ]] || bad_usage "Give a project directory"
-  git -C "$dir" rev-parse --show-toplevel 2>/dev/null ||
+  REPO_ROOT=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) ||
     die "repo: not a Git repository" "Point to a checked-out Git repository."
 }
 
@@ -88,14 +89,30 @@ check_gitignore_sqlite() {
 }
 
 check_git_clean_sqlite() {
-  local root="$1" entry path found=0
+  local root="$1" status_file entry path old_path found=0
+  local sqlite_re='\.(sqlite|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|db-journal)$'
+  status_file=$(mktemp) ||
+    die "git-clean: unable to inspect Git status" "Check temporary directory permissions and disk space."
+  if ! git -C "$root" status --porcelain -uall -z >"$status_file" 2>/dev/null; then
+    rm -f "$status_file"
+    die "git-clean: unable to inspect Git status" "Ensure the repository index and working tree are readable."
+  fi
   while IFS= read -r -d '' entry; do
     path="${entry:3}"
-    if [[ "$path" =~ \.(sqlite|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|db-journal)$ ]]; then
+    if [[ "$path" =~ $sqlite_re ]]; then
       found=1
       break
     fi
-  done < <(git -C "$root" status --porcelain -uall -z)
+    if [[ "${entry:0:1}" == [RC] ]]; then
+      old_path=""
+      IFS= read -r -d '' old_path || true
+      if [[ "$old_path" =~ $sqlite_re ]]; then
+        found=1
+        break
+      fi
+    fi
+  done < "$status_file"
+  rm -f "$status_file"
   (( ! found )) ||
     die "git-clean: untracked or modified SQLite/journal files in Git status" "Exclude local database and journal files in .gitignore before continuing."
   pass "git-clean: no untracked SQLite or journal files"
@@ -111,7 +128,7 @@ check_credentials() {
     case "$(basename "$f")" in
       *.example|*.sample|*.template) continue ;;
     esac
-    if grep -Ev '^[[:space:]]*#' "$f" 2>/dev/null | grep -Eq "$CREDENTIAL_PATTERN"; then
+    if grep -Ev '^[[:space:]]*#' "$f" 2>/dev/null | grep -E "$CREDENTIAL_PATTERN" >/dev/null; then
       found="$f"
       break
     fi
@@ -145,24 +162,23 @@ fetch_sqlite_json() {
 cmd_preflight() {
   STEP=preflight
   (( $# == 1 )) || bad_usage "Usage: taba8-datasource preflight DIR"
-  local root
-  root=$(repo_root "$1")
+  repo_root "$1"
   say "Checking SQLite ignore rules and credential boundaries"
-  check_gitignore_sqlite "$root"
-  check_credentials "$root"
-  check_git_clean_sqlite "$root"
+  check_gitignore_sqlite "$REPO_ROOT"
+  check_credentials "$REPO_ROOT"
+  check_git_clean_sqlite "$REPO_ROOT"
   record PASS
 }
 
 cmd_check_hosted() {
   STEP=hosted-online
   (( $# == 1 )) || bad_usage "Usage: taba8-datasource check-hosted DIR"
-  local root reply=""
-  root=$(repo_root "$1")
+  local reply=""
+  repo_root "$1"
   say "Verifying hosted development data read (online)"
   online || die "online: network is offline" "Connect Wi-Fi before running check-hosted."
   pass "online: network connected"
-  check_credentials "$root"
+  check_credentials "$REPO_ROOT"
   printf '\nDoes the screen show the Hosted dev source indicator and return hosted development data? [y/N] '
   read -r reply || true
   [[ "$reply" =~ ^[Yy] ]] || die "hosted: screen did not confirm hosted development read"
@@ -173,8 +189,8 @@ cmd_check_hosted() {
 cmd_check_sqlite() {
   STEP=sqlite-offline
   (( $# == 2 )) || bad_usage "Usage: taba8-datasource check-sqlite DIR URL"
-  local root url reply=""
-  root=$(repo_root "$1")
+  local url reply=""
+  repo_root "$1"
   url="$2"
   require_loopback_url "$url"
   say "Verifying offline synthetic SQLite fixture read"
@@ -186,15 +202,15 @@ cmd_check_sqlite() {
   pass "sqlite-ui: screen displayed distinguishable synthetic fixture with active-source indicator"
   is_offline || die "offline: network came back during the check" "Keep Wi-Fi off until check-sqlite finishes."
   pass "offline: no network before or after fixture read"
-  check_git_clean_sqlite "$root"
+  check_git_clean_sqlite "$REPO_ROOT"
   record PASS
 }
 
 cmd_check_reconnect() {
   STEP=reconnect
   (( $# == 2 )) || bad_usage "Usage: taba8-datasource check-reconnect DIR URL"
-  local root url reply1="" reply2=""
-  root=$(repo_root "$1")
+  local url reply1="" reply2=""
+  repo_root "$1"
   url="$2"
   require_loopback_url "$url"
   say "Verifying reconnect persistence and explicit switch back to hosted dev data"
@@ -209,7 +225,7 @@ cmd_check_reconnect() {
   read -r reply2 || true
   [[ "$reply2" =~ ^[Yy] ]] || die "switch-back: explicit switch to Hosted did not restore original dev data"
   pass "switch-back: explicit switch to Hosted restored original dev data"
-  check_git_clean_sqlite "$root"
+  check_git_clean_sqlite "$REPO_ROOT"
   record PASS
 }
 

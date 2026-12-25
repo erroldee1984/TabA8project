@@ -25,11 +25,11 @@
 set -euo pipefail
 
 GIT_BASE="${TABA8_GIT_BASE:-https://github.com}"
-PROJECTS="${TABA8_PROJECTS:-$HOME/projects}"
+PROJECTS="$HOME/projects"
 TOKEN_DIR="$HOME/.config/taba8"
 PROBE_URL="${TABA8_OFFLINE_PROBE:-https://github.com}"
 PROBE_TIMEOUT="${TABA8_PROBE_TIMEOUT:-5}"
-RESULTS="${TABA8_HANDOFF_RESULTS:-$HOME/taba8-issue-7-results.md}"
+RESULTS="$HOME/taba8-issue-7-results.md"
 export GIT_TERMINAL_PROMPT=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 STEP=""
@@ -179,13 +179,19 @@ default_branch() {
 
 # --- commands ----------------------------------------------------------------
 
-# unpushed_branch: print a branch (or HEAD) with commits that exist only here.
+# has_unpushed REF: it has commits that exist only here.
 # A pushed branch may be gone from the remote after a merge, so push leaves a mark.
+has_unpushed() {
+  local pushed
+  pushed=$(git config "branch.${1#refs/heads/}.taba8pushed" || true)
+  [[ -n "$(git rev-list -n 1 "$1" --not --remotes ${pushed:+"$pushed"})" ]]
+}
+
+# unpushed_branch: print a branch (or HEAD) with unpushed commits.
 unpushed_branch() {
-  local ref pushed
+  local ref
   while IFS= read -r ref; do
-    pushed=$(git config "branch.${ref#refs/heads/}.taba8pushed" || true)
-    if [[ -n "$(git rev-list -n 1 "$ref" --not --remotes ${pushed:+"$pushed"})" ]]; then
+    if has_unpushed "$ref"; then
       printf '%s' "${ref#refs/heads/}"
       return 0
     fi
@@ -193,9 +199,43 @@ unpushed_branch() {
   return 1
 }
 
+# unsent BRANCH: a tablet branch that has not been handed to the PC yet.
+unsent() { [[ "$1" == tablet/* ]] && ! git config "branch.$1.taba8pushed" >/dev/null; }
+
+repo_name() {
+  local url
+  url=$(git remote get-url origin); url="${url#"$GIT_BASE"/}"
+  printf '%s' "${url%.git}"
+}
+
+handoff_options() {
+  if [[ -n "$PACKAGE" ]]; then printf ' --package %q' "$PACKAGE"; fi
+  if [[ -n "$TEST" ]]; then printf ' --test %q' "$TEST"; fi
+}
+
+# way_out BRANCH|HEAD [OTHERWISE]: print the commands that move its work to a new
+# tablet branch without losing it, or OTHERWISE when there is nothing to move.
+way_out() {
+  local ref="$1" current unpushed=0
+  if has_unpushed "$ref"; then unpushed=1; fi
+  if (( ! unpushed )) && [[ -z "$(git status --porcelain)" ]]; then printf '%s' "${2:-}"; return; fi
+  current=$(git branch --show-current)
+  printf 'To keep your work on a new tablet branch, turn Wi-Fi on and run these one at a time:\n'
+  printf '         cd %q\n' "$PWD"
+  [[ "$ref" == "${current:-HEAD}" ]] || printf '         git switch %q\n' "$ref"
+  if (( unpushed )); then
+    printf '         git reset --soft %s\n' "$(git config "branch.$ref.taba8pushed" || git merge-base "$(default_branch)" "$ref")"
+  fi
+  printf '         git stash -u\n'
+  printf '         taba8-handoff start %s NEW-NAME%s\n' "$(repo_name)" "$(handoff_options)"
+  printf '         git stash pop\n'
+  printf '       NEW-NAME is a name you have not used. If start fails, run it again before the pop.\n'
+  printf '       If the pop reports a conflict, edit the marked lines before you commit.'
+}
+
 cmd_start() {
   STEP=start
-  local repo="${1:-}" name="${2:-}" dir branch file helper base other
+  local repo="${1:-}" name="${2:-}" dir branch file helper base other current
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || bad_usage "Give the repository as OWNER/REPO"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || bad_usage "Give a short name for the change: lowercase letters, numbers and dashes"
   shift 2; parse_options "$@"
@@ -213,8 +253,15 @@ cmd_start() {
   cd "$dir"
   [[ "$(git remote get-url origin)" == "$GIT_BASE/$repo.git" ]] ||
     die "clone: the folder holds a different repository" "$dir belongs to $(git remote get-url origin). Move it away first."
-  [[ -z "$(git status --porcelain)" ]] || die "branch: uncommitted edits from another change" "Commit and push them first: $dir"
-  if other=$(unpushed_branch); then die "branch: commits that were never pushed" "Switch to $other and run taba8-handoff push first."; fi
+  if [[ -n "$(git status --porcelain)" ]]; then
+    current=$(git branch --show-current)
+    ! unsent "$current" || die "branch: uncommitted edits from another change" "Commit and push them first: $dir"
+    die "branch: uncommitted edits from another change" "$(way_out "${current:-HEAD}")"
+  fi
+  if other=$(unpushed_branch); then
+    ! unsent "$other" || die "branch: commits that were never pushed" "Switch to $other and run taba8-handoff push first."
+    die "branch: commits that were never pushed" "$(way_out "$other")"
+  fi
   git fetch -q --prune origin || die "fetch: failed" "Check the network and the token. Run taba8-handoff token to replace it."
   base=$(default_branch) || die "branch: the remote has no default branch"
   if git show-ref -q --verify "refs/remotes/origin/$branch"; then
@@ -275,7 +322,8 @@ enter_tablet_branch() {
   root=$(git rev-parse --show-toplevel 2>/dev/null) || die "branch: not inside a project" "cd into the project under $PROJECTS first."
   cd "$root"
   BRANCH=$(git branch --show-current)
-  [[ "$BRANCH" == tablet/* ]] || die "branch: not a tablet branch" "Run taba8-handoff start first. The tablet only commits to tablet/* branches."
+  [[ "$BRANCH" == tablet/* ]] ||
+    die "branch: not a tablet branch" "The tablet only commits to tablet/* branches. $(way_out "${BRANCH:-HEAD}" "Run taba8-handoff start first.")"
   PACKAGE=$(git config "branch.$BRANCH.taba8package" || true)
   TEST=$(git config "branch.$BRANCH.taba8test" || true)
   PUSHED=$(git config "branch.$BRANCH.taba8pushed" || true)
@@ -286,7 +334,8 @@ cmd_commit() {
   local reply="" offline=0
   [[ -n "${1:-}" && $# == 1 ]] || bad_usage 'Give one commit message in quotes, such as: taba8-handoff commit "Fix the total"'
   enter_tablet_branch
-  [[ -z "$PUSHED" ]] || die "branch: already handed to the PC" "Continue it there, or use taba8-handoff start for a new change."
+  [[ -z "$PUSHED" ]] ||
+    die "branch: already handed to the PC" "$(way_out "$BRANCH" "Continue it there, or use taba8-handoff start for a new change.")"
   [[ -n "$(git status --porcelain)" ]] || die "change: nothing was edited"
   is_offline && offline=1
   run_check || die "check: failed" "Nothing was committed. Your edit is still there."
@@ -322,32 +371,39 @@ screen_commits() {
 cmd_push() {
   STEP=push
   (( $# == 0 )) || bad_usage "push takes no arguments"
-  local head remote base opts=""
+  local head remote base
   enter_tablet_branch
-  [[ -z "$(git status --porcelain)" ]] || die "tree: uncommitted edits" "Run taba8-handoff commit first."
+  if [[ -n "$(git status --porcelain)" ]]; then
+    [[ -z "$PUSHED" ]] || die "branch: already handed to the PC" "$(way_out "$BRANCH")"
+    die "tree: uncommitted edits" "Run taba8-handoff commit first."
+  fi
   git fetch -q --prune origin || die "fetch: failed" "Check Wi-Fi and the token. Run taba8-handoff token to replace it."
   head=$(git rev-parse HEAD)
-  [[ -z "$PUSHED" || "$PUSHED" == "$head" ]] || die "branch: already handed to the PC" "These extra commits were not pushed. Use taba8-handoff start for a new change."
+  [[ -z "$PUSHED" || "$PUSHED" == "$head" ]] ||
+    die "branch: already handed to the PC" "These extra commits were not pushed. $(way_out "$BRANCH" "Use taba8-handoff start for a new change.")"
   base=$(git merge-base "$(default_branch)" HEAD) || die "commit: no shared history with the default branch"
   [[ "$base" != "$head" ]] || die "commit: nothing to push"
-  screen_commits "$base" HEAD || die "contents: secrets, dependencies or database files" "Nothing was pushed."
+  screen_commits "$base" HEAD || die "contents: secrets, dependencies or database files" "Nothing was pushed. Undo the commits (your files stay), take out what is listed above, then commit again:
+         cd $(printf '%q' "$PWD")
+         git reset $base
+         taba8-handoff commit \"what changed\"
+         taba8-handoff push"
   if git show-ref -q --verify "refs/remotes/origin/$BRANCH" && ! git merge-base --is-ancestor "origin/$BRANCH" HEAD; then
-    die "branch: it was changed somewhere else" "Nothing was pushed or overwritten. Start a new change with taba8-handoff start, or compare origin/$BRANCH with yours first."
+    die "branch: it was changed somewhere else" "Nothing was pushed or overwritten. $(way_out "$BRANCH")"
   fi
   git push -q origin "HEAD:refs/heads/$BRANCH" ||
     die "push: refused" "The token needs Contents: Read and write on this repository. Run taba8-handoff token to replace it."
-  remote=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+  remote=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1) ||
+    die "push: could not confirm that it arrived" "Run taba8-handoff push again to finish."
   [[ "$remote" == "$head" ]] || die "push: the remote has a different commit"
   git config "branch.$BRANCH.taba8pushed" "$head"
   pass "push: the remote has exactly the tablet's commit"
   record PASS
-  if [[ -n "$PACKAGE" ]]; then opts+=$(printf ' --package %q' "$PACKAGE"); fi
-  if [[ -n "$TEST" ]]; then opts+=$(printf ' --test %q' "$TEST"); fi
   cat <<EOM
 
 On the PC, inside its own clone, run:
 
-  bash ~/TabA8project/tablet/git-handoff.sh receive $BRANCH ${head:0:12}$opts
+  bash ~/TabA8project/tablet/git-handoff.sh receive $BRANCH ${head:0:12}$(handoff_options)
 
 The PC owns this branch now. Don't edit it on the tablet again; use start for the next change.
 EOM
@@ -390,11 +446,9 @@ cmd_receive() {
 
 cmd_token() {
   STEP=token
-  local url
   (( $# == 0 )) || bad_usage "token takes no arguments"
   enter_tablet_branch
-  url=$(git remote get-url origin); url="${url#"$GIT_BASE"/}"
-  save_token "${url%.git}"
+  save_token "$(repo_name)"
   printf 'Token replaced. Revoke the old one: https://github.com/settings/personal-access-tokens\n'
 }
 

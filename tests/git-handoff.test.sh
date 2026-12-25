@@ -40,6 +40,15 @@ cat > "$STUBS/curl" <<'STUB'
 #!/usr/bin/env bash
 exit "${STUB_CURL_RC:-0}"
 STUB
+cat > "$STUBS/git" <<STUB
+#!/usr/bin/env bash
+[[ "\$1" == ls-remote && "\${STUB_LS_REMOTE_FAIL:-}" == 1 ]] && exit 128
+exec "$(command -v git)" "\$@"
+STUB
+cat > "$STUBS/taba8-handoff" <<STUB
+#!/usr/bin/env bash
+exec bash "$SCRIPT" "\$@"
+STUB
 chmod +x "$STUBS"/*
 
 g() { git -c user.name=pc -c user.email=pc@example.invalid -c init.defaultBranch=main "$@"; }
@@ -276,6 +285,92 @@ new_world inst; STUB_INSTALL_FAIL=1 start x
 eq  "stops when the install fails" "$RC" "1"
 start x
 eq  "can retry the same name after a failed start" "$RC" "0"
+
+echo "ways out of a refusal"
+# follow NAME: run the commands the last refusal printed, as the owner would.
+follow() {
+  local cmds
+  cmds=$(sed -n 's/^         \(\(cd\|git\|taba8-handoff\) .*\)$/\1/p' <<<"$OUT")
+  OUT=$(cd "$TAB" && printf 'y\n' | env PATH="$STUBS:$PATH" HOME="$TAB" STUB_LOG="$LOGF" \
+    TABA8_GIT_BASE="file://$W/remotes" bash -e -c "${cmds//NEW-NAME/$1}" 2>&1); RC=$?
+}
+# carried LABEL FILE TEXT: following the advice puts the edit on a new tablet branch.
+carried() {
+  follow fresh
+  eq "$1: the commands work" "$RC $(git -C "$CLONE" branch --show-current)" "0 tablet/fresh"
+  eq "$1: the edit is on the new branch" "$(cat "$CLONE/$2" 2>/dev/null)" "$3"
+}
+# handed NAME: a world whose tablet/one has been pushed to the PC.
+handed() {
+  new_world "$1"; start one >/dev/null
+  echo 'hello one' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "One" >/dev/null; on_tab '' push >/dev/null
+}
+again() { in_dir "$TAB" "$TAB" "" start acme/shop two; }
+
+for cmd in commit push start; do
+  handed "stray-$cmd"; echo stray > "$CLONE/stray.txt"
+  case "$cmd" in commit) on_tab '' commit "Stray" ;; push) on_tab '' push ;; start) again ;; esac
+  eq "$cmd refuses a stray edit after the handoff" "$RC" "1"
+  carried "stray edit, $cmd" stray.txt stray
+done
+
+for cmd in commit push start; do
+  handed "extra-$cmd"; echo extra > "$CLONE/extra.txt"; g -C "$CLONE" add -A; g -C "$CLONE" commit -qm Extra
+  case "$cmd" in commit) on_tab '' commit "Extra" ;; push) on_tab '' push ;; start) again ;; esac
+  eq "$cmd refuses an extra commit after the handoff" "$RC" "1"
+  carried "extra commit, $cmd" extra.txt extra
+done
+
+handed overlap; echo 'hello two' > "$CLONE/greeting.txt"; on_tab '' commit "Two"
+follow fresh
+has "keeps an edit that conflicts with the default branch" "$(cat "$CLONE/greeting.txt")" "hello two"
+
+for where in main detached; do
+  for cmd in commit push start; do
+    new_world "$where-$cmd"; start one >/dev/null
+    if [[ "$where" == main ]]; then git -C "$CLONE" checkout -q main; else git -C "$CLONE" checkout -q --detach; fi
+    echo local > "$CLONE/local.txt"; g -C "$CLONE" add -A; g -C "$CLONE" commit -qm Local
+    case "$cmd" in commit) on_tab '' commit "Local" ;; push) on_tab '' push ;; start) again ;; esac
+    lacks "$cmd on $where does not say to push" "$OUT" "taba8-handoff push"
+    carried "local commit on $where, $cmd" local.txt local
+  done
+  for cmd in commit start; do
+    new_world "dirty-$where-$cmd"; start one >/dev/null
+    if [[ "$where" == main ]]; then git -C "$CLONE" checkout -q main; else git -C "$CLONE" checkout -q --detach; fi
+    echo loose > "$CLONE/loose.txt"
+    case "$cmd" in commit) on_tab '' commit "Loose" ;; start) again ;; esac
+    carried "edit on $where, $cmd" loose.txt loose
+  done
+done
+
+new_world diverged; start one >/dev/null
+g clone -q "$REMOTE" "$W/other"; g -C "$W/other" checkout -q -b tablet/one
+echo theirs > "$W/other/theirs.txt"; g -C "$W/other" add -A; g -C "$W/other" commit -qm Theirs; g -C "$W/other" push -q origin tablet/one
+echo mine > "$CLONE/mine.txt"; on_tab 'y\n' commit "Mine" >/dev/null
+on_tab '' push
+carried "branch changed elsewhere" mine.txt mine
+
+new_world leaked; start one >/dev/null
+echo 'K=s3cretvalue' > "$CLONE/.env"; echo 'hello kept' > "$CLONE/greeting.txt"
+g -C "$CLONE" add -A; g -C "$CLONE" commit -qm "Plain git commit"
+on_tab '' push
+rm "$CLONE/.env"
+follow unused
+eq "a secret committed with plain git can be taken out and pushed" "$RC $(git -C "$REMOTE" show tablet/one:greeting.txt)" "0 hello kept"
+lacks "keeps names out of the results after a refusal" "$(results)" "shop"
+lacks "keeps file names out of the results after a refusal" "$(results)" "greeting"
+
+echo "unconfirmed push"
+new_world unconfirmed; start one >/dev/null
+echo 'hello one' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "One" >/dev/null
+STUB_LS_REMOTE_FAIL=1 on_tab '' push
+eq  "fails when the remote can't be checked" "$RC" "1"
+has "says to push again" "$OUT" "taba8-handoff push again"
+has "records the failure" "$(results)" "## push: FAIL"
+on_tab '' push
+eq  "the second push completes" "$RC" "0"
+echo 'hello two' > "$CLONE/greeting.txt"; on_tab 'y\n' commit "Two"
+has "and marks the branch as handed over" "$OUT" "handed to the PC"
 
 echo "token"
 new_world tok

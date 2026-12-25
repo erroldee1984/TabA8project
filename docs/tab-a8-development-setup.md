@@ -298,6 +298,18 @@ taba8-datasource check-reconnect ~/projects/REPO http://127.0.0.1:PORT/LOCAL_SQL
 
 Results append to `~/taba8-issue-8-results.md` without repository, URL, key or file names, ready to record in `docs/test-notes/issue-8.md`. Synchronization of real offline writes and conflict resolution stay out of scope.
 
+**Scripted path for Expo preview (issue #9).** Run `scripts/issue-9-expo-preview.sh` on the home PC to verify Metro independently of T3 Connect and record redacted results to `~/taba8-issue-9-results.md`:
+
+```sh
+scripts/issue-9-expo-preview.sh preflight /path/to/expo-project   # checks Expo SDK, Expo Go vs dev build, and WSL2 note
+# Start Metro on the home PC (same trusted Wi-Fi; under WSL2 use mirrored networking or `npx expo start --tunnel`):
+scripts/issue-9-expo-preview.sh check-metro                       # verifies http://127.0.0.1:8081/status -> packager-status:running
+# Open in Expo Go (or a compatible development build) on the tablet, test a PC edit + touch, close and reopen, then:
+scripts/issue-9-expo-preview.sh record-preview
+```
+
+Results omit project names, private IP addresses, `exp://` URLs and connection codes, ready to record in `docs/test-notes/issue-9.md`.
+
 The manual rules are:
 
 - **Git.** Clone a separate working copy in the guest. Start from a pushed commit and use a tablet branch. Follow the repository’s declared Node version, package manager and lockfile. For an npm project with a lockfile, use `npm ci`. Use a dedicated, revocable development credential with minimal scope. Never copy the home machine's private keys. Push once connected and review on the PC. Avoid editing the same branch independently on both machines.

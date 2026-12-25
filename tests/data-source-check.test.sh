@@ -223,6 +223,23 @@ if (( $(id -u) != 0 )); then
   assert_contains "$out" "FAIL credentials: unable to scan local env files" "reports env scan error"
 fi
 
+# Commented credential in a tracked file is allowed even with git grep display config enabled
+REPO_GREP_CFG="$TMP/repo-grep-cfg"
+HOME_GREP_CFG="$TMP/home-grep-cfg"
+mkdir -p "$HOME_GREP_CFG"
+make_repo "$REPO_GREP_CFG"
+printf '# SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.commented\n' > "$REPO_GREP_CFG/notes.txt"
+git -C "$REPO_GREP_CFG" add notes.txt
+git -C "$REPO_GREP_CFG" commit -q -m "add commented example"
+git -C "$REPO_GREP_CFG" config grep.lineNumber true
+git -C "$REPO_GREP_CFG" config grep.column true
+git -C "$REPO_GREP_CFG" config color.grep always
+git -C "$REPO_GREP_CFG" config color.ui always
+rc=0
+out=$(HOME="$HOME_GREP_CFG" bash "$SCRIPT" preflight "$REPO_GREP_CFG" 2>&1) || rc=$?
+assert_eq "$rc" "0" "preflight allows commented credential in tracked file with git grep display config enabled"
+assert_contains "$out" "PASS credentials" "records credentials PASS with git grep display config enabled"
+
 printf 'check-hosted (online)\n'
 HOME_HOSTED="$TMP/home-hosted"
 mkdir -p "$HOME_HOSTED"

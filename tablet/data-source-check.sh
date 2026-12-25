@@ -154,7 +154,7 @@ check_credentials() {
   grep_file=$(mktemp) ||
     die "credentials: unable to inspect tracked repository files" "Check temporary directory permissions and disk space."
   grep_rc=0
-  git -C "$root" grep -E "$CREDENTIAL_PATTERN" -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' >"$grep_file" 2>/dev/null || grep_rc=$?
+  git -C "$root" grep --no-line-number --no-column --no-color -E "$CREDENTIAL_PATTERN" -- ':!*.test.*' ':!*.example' ':!*.sample' ':!*.template' >"$grep_file" 2>/dev/null || grep_rc=$?
   if (( grep_rc > 1 )); then
     rm -f "$grep_file"
     die "credentials: unable to inspect tracked repository files" "Ensure the repository index and tracked files are readable."

@@ -54,12 +54,16 @@ require_node() {
 redact_line() {
   node -e '
     let s = process.argv[1] || "";
-    s = s.replace(/\b(?:exp|https?|file):\/\/[^\s]+/gi, "[redacted-url]");
-    s = s.replace(/\bfile:[^\s]+/gi, "[redacted-path]");
+    s = s.replace(/\b(?:exps?|https?|wss?|file|git(?:\+(?:ssh|https?))?|ssh):\/\/[^\s),;"\x27]*[^\s.,;)"\x27]/gi, "[redacted-url]");
+    s = s.replace(/\b(?:file|link|portal):[^\s),;"\x27]+/gi, "[redacted-path]");
     s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
-    s = s.replace(/\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:exp\.direct|ngrok\.io|trycloudflare\.com)(?::\d+)?(?:\/[^\s]*)?/gi, "[redacted-host]");
-    s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "[redacted-ip]");
-    s = s.replace(/(^|[\s(\[])(?:::|(?:[0-9a-fA-F]{1,4}:){1,7}:|[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){2,7})(?:[0-9a-fA-F:.]*)(?=$|[\s),\]])/g, "$1[redacted-ip]");
+    s = s.replace(/\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.exp\.direct(?::\d+)?(?:\/[^\s),;"\x27]*)?/gi, "[redacted-host]");
+    s = s.replace(/\[(?:[0-9a-fA-F]*:)+(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]+|:)(?:%[A-Za-z0-9._-]+)?\](?::\d+)?(?:\/\d{1,3})?/g, "[redacted-ip]");
+    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::(?:[0-9a-fA-F:]*:)?|(?:[0-9a-fA-F]{1,4}:){3,7})(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:%[A-Za-z0-9._-]+)?(?:\/\d{1,3})?(?![A-Za-z0-9:])/g, "[redacted-ip]");
+    s = s.replace(/(?<![A-Za-z0-9:])(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F:]*|::[0-9a-fA-F:]+|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}|::(?=%[A-Za-z0-9._-]+|\/\d{1,3}|$|[\s),;"\x27\]\}]))(?:%[A-Za-z0-9._-]+)?(?:\/\d{1,3})?(?![A-Za-z0-9:])/g, "[redacted-ip]");
+    s = s.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/\d{1,2})?\b/g, "[redacted-ip]");
+    s = s.replace(/(?<![A-Za-z0-9._-])(?:[A-Za-z]:[\\/]|\\\\|~[A-Za-z0-9._-]*\/|\.\.?\/)[^\s),;"\x27]+/g, "[redacted-path]");
+    s = s.replace(/(^|[\s(=:,"[\x27])\/[^\s),;"\x27]+/g, "$1[redacted-path]");
     s = s.replace(/\b\d{6}\b/g, "[redacted-code]");
     s = s.replace(/\s+/g, " ").trim();
     process.stdout.write(s);
@@ -89,7 +93,13 @@ cmd_preflight() {
     } catch {
       process.exit(3);
     }
-    const deps = Object.assign({}, p.dependencies, p.devDependencies);
+    const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!isObj(p)) process.exit(3);
+    const deps = Object.assign(
+      {},
+      isObj(p.devDependencies) ? p.devDependencies : {},
+      isObj(p.dependencies) ? p.dependencies : {}
+    );
     const expo = typeof deps.expo === "string" ? deps.expo.trim() : "";
     const devClient = typeof deps["expo-dev-client"] === "string" ? "yes" : "no";
     if (!expo) process.exit(2);
@@ -148,8 +158,8 @@ cmd_record_preview() {
   printf 'Which client opened the preview? [expo-go / dev-build]: '
   read -r client_raw || true
   case "${client_raw,,}" in
-    expo-go|expogo|"expo go") client_label="Expo Go" ;;
-    dev-build|devbuild|"dev build"|"development build") client_label="development build" ;;
+    expo-go) client_label="Expo Go" ;;
+    dev-build) client_label="development build" ;;
     *) die "client: unrecognized client choice" "Enter expo-go or dev-build." ;;
   esac
 

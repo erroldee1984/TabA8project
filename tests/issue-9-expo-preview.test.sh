@@ -124,6 +124,42 @@ run_case "" preflight "$BAD_JSON_DIR"
 assert_eq "$RC" "1" "preflight fails on invalid package.json"
 assert_contains "$OUT" "FAIL expo: package.json is not valid JSON" "distinguishes invalid JSON from missing expo"
 
+NULL_JSON_DIR="$TMP/null-json"
+mkdir -p "$NULL_JSON_DIR"
+printf 'null\n' > "$NULL_JSON_DIR/package.json"
+run_case "" preflight "$NULL_JSON_DIR"
+assert_eq "$RC" "1" "preflight fails on JSON null package.json"
+assert_contains "$OUT" "FAIL expo: package.json is not valid JSON" "reports JSON null as invalid package.json"
+
+ARRAY_JSON_DIR="$TMP/array-json"
+mkdir -p "$ARRAY_JSON_DIR"
+printf '[]\n' > "$ARRAY_JSON_DIR/package.json"
+run_case "" preflight "$ARRAY_JSON_DIR"
+assert_eq "$RC" "1" "preflight fails on JSON array package.json"
+assert_contains "$OUT" "FAIL expo: package.json is not valid JSON" "reports JSON array as invalid package.json"
+
+BOTH_DEPS_DIR="$TMP/both-deps"
+mkdir -p "$BOTH_DEPS_DIR"
+printf '{"dependencies":{"expo":"~54.0.0"},"devDependencies":{"expo":"~53.0.0"}}\n' > "$BOTH_DEPS_DIR/package.json"
+run_case "" preflight "$BOTH_DEPS_DIR"
+assert_eq "$RC" "0" "preflight passes when expo is in both dependencies and devDependencies"
+assert_contains "$RES" "PASS expo: ~54.0.0" "prefers dependencies.expo over devDependencies.expo"
+
+NON_OBJ_DEPS_DIR="$TMP/non-obj-deps"
+mkdir -p "$NON_OBJ_DEPS_DIR"
+printf '{"dependencies":null,"devDependencies":{"expo":"~54.0.0"}}\n' > "$NON_OBJ_DEPS_DIR/package.json"
+run_case "" preflight "$NON_OBJ_DEPS_DIR"
+assert_eq "$RC" "0" "preflight handles null dependencies when devDependencies declares expo"
+assert_contains "$RES" "PASS expo: ~54.0.0" "reads devDependencies.expo when dependencies is null"
+
+LINK_DEP_DIR="$TMP/link-dep"
+mkdir -p "$LINK_DEP_DIR"
+printf '{"dependencies":{"expo":"link:../secret-app"}}\n' > "$LINK_DEP_DIR/package.json"
+run_case "" preflight "$LINK_DEP_DIR"
+assert_eq "$RC" "0" "preflight redacts link: expo dependency"
+assert_not_contains "$RES" "secret-app" "does not leak link: dependency path"
+assert_not_contains "$RES" "link:" "does not leak link: prefix"
+
 printf 'check-metro\n'
 run_case "" check-metro "$METRO_OK"
 assert_eq "$RC" "0" "check-metro passes when Metro responds packager-status:running"
@@ -158,6 +194,44 @@ assert_not_contains "$RES" "abc-def.exp.direct" "redacts bare exp.direct tunnel 
 assert_not_contains "$RES" "exp://" "redacts exp:// URL"
 assert_not_contains "$RES" "482913" "redacts 6-digit connection code"
 assert_not_contains "$RES" "user@example.com" "redacts email address"
+
+REDACT_INPUT=$(cat <<'EOF'
+expo-go
+2.32.19 exps://192.168.1.42:8081/secret-app ws://192.168.1.42:8081/hot wss://abc-def.exp.direct/ws git+ssh://git@github.com/org/secret-repo.git /home/alice/secret-app C:\Users\alice\secret-win ~/secret-home ../secret-rel link:../secret-link
+lan
+WSL2/LAN fe80::1%eth0 fd00::1/64 ::1/128 host=::1 "::1" fe80::1; [fe80::1%eth0]:8081 abc-def.exp.direct demo.ngrok.io demo.trycloudflare.com
+y
+y
+y
+y
+EOF
+)
+run_case "$REDACT_INPUT" record-preview
+assert_eq "$RC" "0" "record-preview redacts paths, IPv6 variants, and URL schemes"
+assert_not_contains "$RES" "exps://" "redacts exps:// URL"
+assert_not_contains "$RES" "ws://" "redacts ws:// URL"
+assert_not_contains "$RES" "wss://" "redacts wss:// URL"
+assert_not_contains "$RES" "git+ssh://" "redacts git+ssh:// URL"
+assert_not_contains "$RES" "secret-app" "redacts POSIX path"
+assert_not_contains "$RES" "secret-win" "redacts Windows path"
+assert_not_contains "$RES" "secret-home" "redacts home-relative path"
+assert_not_contains "$RES" "secret-rel" "redacts relative path"
+assert_not_contains "$RES" "secret-link" "redacts link: path"
+assert_not_contains "$RES" "secret-repo" "redacts git+ssh repo path"
+assert_not_contains "$RES" "fe80::1" "redacts IPv6 with zone ID and delimiter"
+assert_not_contains "$RES" "eth0" "redacts IPv6 zone ID suffix"
+assert_not_contains "$RES" "fd00::1/64" "redacts IPv6 CIDR"
+assert_not_contains "$RES" "::1" "redacts IPv6 loopback in CIDR, assignment, and quotes"
+assert_not_contains "$RES" "abc-def.exp.direct" "redacts exp.direct tunnel hostname"
+assert_contains "$RES" "WSL2/LAN" "preserves non-path slash text"
+assert_contains "$RES" "demo.ngrok.io" "leaves non-exp.direct ngrok hostname unredacted"
+assert_contains "$RES" "demo.trycloudflare.com" "leaves non-exp.direct trycloudflare hostname unredacted"
+
+for alias in expogo "expo go" devbuild "dev build" "development build"; do
+  run_case "${alias}"$'\n1.0.0\nlan\nnone\ny\ny\ny\ny\n' record-preview
+  assert_eq "$RC" "1" "record-preview rejects client alias '$alias'"
+  assert_contains "$RES" "FAIL client: unrecognized client choice" "reports unrecognized choice for '$alias'"
+done
 
 run_case $'dev-build\n1.0.0\ntunnel\nnone\ny\ny\nn\ny\n' record-preview
 assert_eq "$RC" "1" "record-preview fails separately when touch interaction is declined"

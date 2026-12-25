@@ -248,6 +248,44 @@ If the compiler fails, confirm the platform and architecture above. Install depe
 
 ### 5. Move to a real project
 
+**Scripted path for Git (issue #7).** `tablet/termux-setup.sh install` copies `tablet/git-handoff.sh` into the guest as `taba8-handoff`. It takes one small change from the PC to the tablet and back. If your guest is older than this command, update it first in Termux:
+
+```sh
+cd ~/TabA8project && git pull && bash tablet/termux-setup.sh install
+```
+
+1. **Choose a project** with an npm or pnpm lockfile and a `test` script, already pushed to GitHub, with no sensitive data or production secrets in it. Its Node version must allow Node 24. The `test` script is the check that the commands below run.
+2. **Create a token** on GitHub: **Settings → Developer settings → Personal access tokens → Fine-grained tokens**. Under **Repository access**, choose **Only select repositories** and pick the one project. Under **Permissions**, set **Contents** to **Read and write**. Set it to expire in 30 days or less. The tablet needs no other permission, SSH key or production secret.
+3. **On the tablet, online**, in the guest (`webdev`). The script asks for the token without showing it, clones a separate copy into `~/projects`, creates the branch `tablet/NAME`, installs from the lockfile and runs the check. For a monorepo, `--package` picks one workspace package. `--test` limits the check to matching tests.
+
+   ```sh
+   taba8-handoff start OWNER/REPO NAME --package PACKAGE --test TEST
+   ```
+
+4. **Turn off Wi-Fi**, edit, then commit. The script runs the check, refuses secrets, dependencies and database files, and shows the full diff before you confirm. The secret scan only catches common patterns, so read the diff.
+
+   ```sh
+   cd ~/projects/REPO
+   nano FILE
+   taba8-handoff commit "what changed"
+   ```
+
+5. **Turn on Wi-Fi** and push. The script prints the exact command for the PC.
+
+   ```sh
+   taba8-handoff push
+   ```
+
+6. **On the PC**, inside its own clone, run the printed `receive` command. It expects this repository at `~/TabA8project`, so change that path if yours differs. It confirms the commit is the one the tablet sent, shows the diff and reruns the check in a temporary folder, so work in progress on the PC is left alone. To continue there, run `git switch tablet/NAME`.
+
+**One branch, one machine.** Only the tablet commits to a `tablet/*` branch until it is pushed. After that the branch belongs to the PC, and the script refuses more commits to it on the tablet. For the next change run `start` with a new name, which begins from the latest default branch. The script never force-pushes. If the branch was changed elsewhere, `push` stops and overwrites nothing. Production builds and large test suites stay on the PC.
+
+**The token** is saved in `~/.config/taba8` in the guest. PRoot does not isolate it, so anything else running in Termux or the guest, including the Antigravity CLI, could read it. `taba8-handoff token`, run inside the project, replaces it and `taba8-handoff forget` deletes all saved tokens. Revoke it on GitHub if the tablet is lost. `termux-setup.sh backup` refuses to run while a token is saved, because backups go to shared storage. Those backups also include any private code in `~/projects`.
+
+Results build up in `~/taba8-issue-7-results.md` on each machine, without repository, branch or file names.
+
+The manual rules are:
+
 - **Git.** Clone a separate working copy in the guest. Start from a pushed commit and use a tablet branch. Follow the repository’s declared Node version, package manager and lockfile. For an npm project with a lockfile, use `npm ci`. Use a dedicated, revocable development credential with minimal scope. Never copy the home machine's private keys. Push once connected and review on the PC. Avoid editing the same branch independently on both machines.
 - **Online data.** Use a development Supabase project with a publishable key and [row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security). Never expose [secret or service-role keys](https://supabase.com/docs/guides/getting-started/api-keys) to the browser. For MongoDB, prefer a narrow development API. If the local Node server connects directly, use a restricted test database user and a [limited IP access list](https://www.mongodb.com/docs/atlas/security/ip-access-list/). Keep connection strings server-side, out of Git and out of `NEXT_PUBLIC_*`.
 - **Offline data.** Start with synthetic SQLite fixtures behind the same interface as the online database. Select the data source explicitly. Show when the app uses local data. Ignore local database files and their journal files in Git. Reconnecting should never silently upload test rows. Real offline writes need a separate synchronization and conflict policy.

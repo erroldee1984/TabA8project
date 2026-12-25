@@ -17,6 +17,7 @@ lacks(){ if [[ "$2" != *"$3"* ]]; then ok "$1"; else fail "$1" "[$3] unexpectedl
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cd "$TMP" || exit 1  # run outside any git repository, like Termux's home
 STUBS="$TMP/stubs"; mkdir -p "$STUBS"
+export STUB_GUEST_HOME="$TMP/empty-guest"; mkdir -p "$STUB_GUEST_HOME"
 
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$STUBS/$1"; chmod +x "$STUBS/$1"; }
 stub uname 'echo "${STUB_ARCH:-aarch64}"'
@@ -32,6 +33,8 @@ case "$1" in
     if [[ "$*" == *"cat > /usr/local/bin/taba8-check"* ]]; then cat > "$STUB_COPIED"; exit 0; fi
     if [[ "$*" == *"cat > /usr/local/bin/taba8-nextjs"* ]]; then cat > "$STUB_NEXTJS_COPIED"; exit 0; fi
     if [[ "$*" == *"cat > /usr/local/bin/taba8-agy"* ]]; then cat > "$STUB_AGY_COPIED"; exit 0; fi
+    if [[ "$*" == *"cat > /usr/local/bin/taba8-handoff"* ]]; then cat > "$STUB_HANDOFF_COPIED"; exit 0; fi
+    if [[ "$*" == *"handoff-*.credentials"* ]]; then HOME="$STUB_GUEST_HOME" exec "${@:6}"; fi
     if [[ "$*" == *"taba8-check tools"* ]]; then [[ "${STUB_FAIL:-}" == tools ]] && { echo "  FAIL node: v20.0.0"; exit 1; }; echo "  PASS node: v24.0.0"; exit 0; fi
     if [[ "$*" == *"apt-get"* ]]; then [[ "${STUB_FAIL:-}" == apt ]] && exit 100; exit 0; fi
     if [[ "$*" == *"git bundle"* ]]; then
@@ -50,6 +53,7 @@ run() {
   env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" \
     TERMUX_APK_RELEASE="${RELEASE-F_DROID}" STUB_LOG="$D/log" \
     STUB_COPIED="$D/copied" STUB_NEXTJS_COPIED="$D/nextjs-copied" STUB_AGY_COPIED="$D/agy-copied" \
+    STUB_HANDOFF_COPIED="$D/handoff-copied" \
     bash "$SETUP" "$@" > "$D/out" 2>&1
   RC=$?; OUT=$(cat "$D/out"); LOG=$(cat "$D/log" 2>/dev/null || true)
 }
@@ -86,6 +90,7 @@ has "prepares the guest as root" "$LOG" "apt-get install -y --no-install-recomme
 eq  "copies the checker into the guest" "$(cmp -s "$D/copied" "$ROOT/tablet/workspace-check.sh" && echo same)" "same"
 eq  "copies the Next.js checker into the guest" "$(cmp -s "$D/nextjs-copied" "$ROOT/tablet/nextjs-sqlite-check.sh" && echo same)" "same"
 eq  "copies the Antigravity trial checker into the guest" "$(cmp -s "$D/agy-copied" "$ROOT/tablet/antigravity-trial.sh" && echo same)" "same"
+eq  "copies the Git handoff command into the guest" "$(cmp -s "$D/handoff-copied" "$ROOT/tablet/git-handoff.sh" && echo same)" "same"
 eq  "installs the checker in Termux for fallback" "$(cmp -s "$D/usr/bin/taba8-check" "$ROOT/tablet/workspace-check.sh" && echo same)" "same"
 has "writes a webdev launcher" "$(cat "$D/usr/bin/webdev" 2>/dev/null)" "proot-distro login webdev --user node"
 eq  "makes the launcher executable" "$([[ -x "$D/usr/bin/webdev" ]] && echo yes)" "yes"
@@ -157,6 +162,14 @@ env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" TERMUX_APK_RELEASE=F_DROI
   STUB_LOG="$D/log" bash "$SETUP" backup > "$D/out" 2>&1; RC=$?
 eq  "fails when no guest is installed" "$RC" "1"
 has "says to run install first" "$(cat "$D/out")" "termux-setup.sh install"
+
+mkdir -p "$TMP/bak-token/home/storage/shared" "$TMP/bak-token/guest/.config/taba8"; D="$TMP/bak-token"
+echo secret > "$D/guest/.config/taba8/handoff-a--b.credentials"
+STUB_GUEST_HOME="$D/guest" env PATH="$STUBS:$PATH" HOME="$D/home" PREFIX="$D/usr" TERMUX_APK_RELEASE=F_DROID \
+  STUB_LOG="$D/log" STUB_INSTALLED=1 bash "$SETUP" backup > "$D/out" 2>&1; RC=$?
+eq  "refuses to back up a saved access token" "$RC" "1"
+has "says how to remove the token" "$(cat "$D/out")" "taba8-handoff forget"
+lacks "archives nothing while a token is saved" "$(cat "$D/log")" "proot-distro backup"
 
 echo "usage"
 run use bogus

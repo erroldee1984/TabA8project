@@ -88,4 +88,5 @@ scripts/restore-debloat-2026-12-26.sh [PACKAGE...]
 Tested on `com.android.egg`: it was re-enabled, confirmed enabled, then disabled again.
 
 - [x] After a restart, T3 Code, Termux and Chrome work (confirmed by the owner), the keyboard and home screen are running, and there is no crash loop
-- [ ] USB debugging turned off and authorizations revoked
+- [x] USB debugging turned off (over ADB; the PC then lost access)
+- [ ] USB debugging authorizations revoked on the tablet

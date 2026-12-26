@@ -69,7 +69,7 @@ See [T3’s remote access, service and device approval instructions](https://t3.
 
 ### 3. Measure and clean up
 
-**Quick path:** only the baseline and before/after measurements are optional. If you just want unused apps gone, you can skip them, but the protected-components and ADB safety bullets below still apply. [The issue #5 notes](test-notes/issue-5.md) list the 22 apps disabled on this tablet, with their package names and how to undo each one.
+**Quick path:** only the baseline and before/after measurements are optional. If you just want unused apps gone, you can skip them, but the protected-components and ADB safety bullets below still apply. [The issue #5 notes](test-notes/issue-5.md) list the apps disabled on this tablet, with their package names and how to undo each one. They also explain why DiagMonAgent must stay enabled.
 
 To measure, run this from this repository on the home PC:
 

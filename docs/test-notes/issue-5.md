@@ -89,4 +89,4 @@ Tested on `com.android.egg`: it was re-enabled, confirmed enabled, then disabled
 
 - [x] After a restart, T3 Code, Termux and Chrome work (confirmed by the owner), the keyboard and home screen are running, and there is no crash loop
 - [x] USB debugging turned off (over ADB; the PC then lost access)
-- [ ] USB debugging authorizations revoked on the tablet
+- [x] USB debugging authorizations revoked on the tablet (confirmed by the owner)
